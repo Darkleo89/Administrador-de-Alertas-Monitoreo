@@ -5,8 +5,9 @@
  */
 const CONFIG = {
   SLA: {
-    TICKET_META_MIN: 10,              // meta: notificar al área en <= 10 min desde que llega la alarma
-    PRIMER_ESTATUS_MIN: 40,           // primer seguimiento: 30–40 min
+    // Todo se cuenta desde que se toma la alarma, menos la meta para tomarla
+    TICKET_META_MIN: 10,              // meta: tomar la alarma en <= 10 min desde que llega (antes medía hasta el ticket)
+    PRIMER_ESTATUS_MIN: 40,           // primera nota
     ESCALAMIENTO_ALTO_RIESGO_MIN: 60,
     ESCALAMIENTO_ZONA_SEGURA_MIN: 120,
   },
@@ -35,7 +36,23 @@ const CONFIG = {
   SAMSARA: {
     BASE_URL: 'https://api.samsara.com',
     INTERVALO_MIN: 1,                 // frecuencia del trigger (1, 5, 10, 15 o 30)
+    // Búsqueda de alarmas nuevas. La dispara la consola abierta cada CONSULTA_CADA_SEG (esas ejecuciones no cuentan
+    // contra los 90 min/día que Google da a los disparadores en cuentas gmail.com). El trigger de cada minuto es el
+    // respaldo: solo busca si nadie lo hizo en RESPALDO_CADA_MIN (p. ej. con la consola cerrada); si no, sale sin leer la hoja.
+    CONSULTA_CADA_SEG: 60,
+    RESPALDO_CADA_MIN: 5,
+    TIEMPO_MAX_CICLO_SEG: 45,         // tope de lectura por ciclo: si va atrasado, sigue en el siguiente
+    VENTANA_ALERTAS_MIN: 15,          // las alertas configuradas se leen en tramos de 15 min (con 2 min de traslape)
     VENTANA_INICIAL_MIN: 60,          // primera consulta: eventos de la última hora
+    // Eventos de cámara e incidentes de alertas con más de estas horas se ignoran: Samsara también entrega
+    // registros viejos cuando alguien los modifica (coaching, revisión, resolución); no son alarmas nuevas.
+    // Solo interesan las alarmas actuales: lo más viejo que esto no entra (12 h = un turno largo completo).
+    MAX_ANTIGUEDAD_EVENTO_H: 12,
+    // Si la lectura se atrasa más que esto (caída, cuota de Google…), salta a lo reciente en vez de ponerse al día.
+    MAX_ATRASO_LECTURA_MIN: 60,
+    // Red de seguridad: cada 10 min se vuelve a leer la última hora completa (sin cursor) y entra lo que falte.
+    REVISION_HUECOS_CADA_MIN: 10,
+    REVISION_HUECOS_VENTANA_MIN: 60,
     /** Etiquetas de conducta (behaviorLabels) -> categoría. Se evalúan en orden con regex. */
     MAPEO_ETIQUETAS: [
       { re: /crash|collision/i,                 categoria: 'Accidente / Colisión', severidad: 'critica' },
@@ -55,7 +72,20 @@ const CONFIG = {
     /** Remolques con alguna de estas etiquetas en Samsara quedan Inactivos (no se ofrecen en el ticket). */
     ETIQUETAS_REMOLQUE_INACTIVO: 'Bajas, Perdida Total',
     SYNC_ESTACIONES_MIN: 60,          // cada cuánto se re-sincronizan estaciones y unidades
+    SLA_REVISION_CADA_MIN: 2,         // revisión de SLA vencidos (escalamiento automático)
+    MANTENIMIENTO_CADA_MIN: 15,       // direcciones de los tickets y cierre de turnos olvidados
     SOLO_UNIDADES_MONITOREO: true,    // solo ingresar alarmas de vehículos con etiqueta de estación
+  },
+
+  /** Webhooks de Samsara (ver services/WebhookService.gs). */
+  WEBHOOK: {
+    REVISION_SEG: 15,          // con el receptor activo, cada cuánto pregunta la consola si llegó algún aviso
+    MAX_CARACTERES: 500000,    // tamaño máximo de un aviso
+    MAX_CELDA: 45000,          // lo que cabe en una celda de Sheets (el límite es 50,000)
+    ESPERA_V1_MIN: 3,          // 1.0: cuánto se espera a que Samsara entregue el incidente completo
+    MAX_INTENTOS: 5,
+    LOTE: 50,                  // avisos por vuelta
+    DIAS: 3, MAX_FILAS: 500,   // cuánto se conservan los avisos ya procesados
   },
 
   /** Tipo de incidencia que se propone en el ticket según el evento de la alarma (se evalúan en orden). */
@@ -89,6 +119,11 @@ const CONFIG = {
     TIPOS_VIDEO: ['video/mp4', 'video/quicktime', 'video/3gpp'],
     PARTE_BYTES: 4 * 1024 * 1024,    // subida por partes (múltiplo de 256 KB)
   },
+  /** Correcciones y seguimientos de tickets (services/TicketVersionService.gs). */
+  TICKETS: {
+    DIAS_CORRECCION: 7,      // plazo del monitorista para corregir por su cuenta, desde el último correo (o desde que se creó, si no se envió)
+    MAX_TEXTO: 5000,         // por texto (descripción, acciones, seguimientos…)
+  },
   EMPRESA: 'Transportes GAL',
 
   INACTIVAS: {
@@ -97,14 +132,43 @@ const CONFIG = {
   },
   ETA: { VERDE_MARGEN_MIN: 60, AMARILLO_MARGEN_MIN: 45 },
 
-  ROLES: ['Monitorista', 'Supervisor', 'Mantenimiento', 'Operaciones', 'Jurídico', 'Capital Humano', 'Seguridad Vial', 'Admin'],
+  ROLES: ['Monitorista', 'Supervisor', 'Mantenimiento', 'Operaciones', 'Jurídico', 'Capital Humano', 'Seguridad Vial', 'Consulta', 'Admin',
+    'Perfil'],   // Perfil = usa un perfil propio (usuarios.perfil_id). No coincide con ningún rol anterior, así que nunca da permisos por error
+  /**
+   * Perfiles de base (id fijo): qué tickets ven (alcance), sus áreas y sus permisos (PerfilService.PERMISOS).
+   * Sus permisos se pueden cambiar en Usuarios → Perfiles, menos los de Admin. rol y area = cómo se guardan en el usuario.
+   */
+  PERFILES_BASE: [
+    { id: 'fe9a0000-0000-4000-8000-000000000002', nombre: 'Monitorista', alcance: 'estacion', areas: ['monitoreo'], rol: 'Monitorista', permisos: ['atender', 'notas', 'eta'] },
+    { id: 'fe9a0000-0000-4000-8000-000000000003', nombre: 'Supervisor de Monitoreo', alcance: 'area', areas: ['monitoreo'], rol: 'Supervisor', area: 'monitoreo',
+      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
+    { id: 'fe9a0000-0000-4000-8000-000000000007', nombre: 'Jefe de Monitoreo', alcance: 'area', areas: ['monitoreo'], rol: 'Perfil',
+      permisos: ['atender', 'supervisar', 'correcciones', 'reabrir', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'supervisores', 'catalogos', 'listas'] },
+    { id: 'fe9a0000-0000-4000-8000-000000000006', nombre: 'Seguridad Vial', alcance: 'area', areas: ['seguridad_vial'], rol: 'Seguridad Vial', permisos: ['atender', 'notas'] },
+    { id: 'fe9a0000-0000-4000-8000-000000000004', nombre: 'Supervisor de Seguridad Vial', alcance: 'area', areas: ['seguridad_vial'], rol: 'Supervisor', area: 'seguridad_vial',
+      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
+    { id: 'fe9a0000-0000-4000-8000-000000000005', nombre: 'Supervisor general', alcance: 'area', areas: ['monitoreo', 'seguridad_vial'], rol: 'Supervisor', area: '',
+      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
+    { id: 'fe9a0000-0000-4000-8000-000000000001', nombre: 'Admin', alcance: 'area', areas: ['monitoreo', 'seguridad_vial'], rol: 'Admin', permisos: [] },
+    { id: 'fe9a0000-0000-4000-8000-000000000008', nombre: 'Consulta', alcance: 'listas', rol: 'Consulta', permisos: [] },   // interno: todavía sin departamento
+  ],
+  /** Departamentos de base (id fijo): perfiles que ven los tickets de sus listas y circuitos. rol = cómo se guardan en el usuario. */
+  DEPARTAMENTOS_BASE: [
+    { id: 'de9a0000-0000-4000-8000-000000000001', nombre: 'Operaciones', rol: 'Operaciones', permisos: ['notas', 'eta', 'inactivas', 'clasificar'] },
+    { id: 'de9a0000-0000-4000-8000-000000000002', nombre: 'Taller', rol: 'Mantenimiento', permisos: ['notas', 'inactivas', 'clasificar'] },
+    { id: 'de9a0000-0000-4000-8000-000000000003', nombre: 'Capital Humano', rol: 'Capital Humano', permisos: ['capacitacion'] },
+    { id: 'de9a0000-0000-4000-8000-000000000004', nombre: 'Control Vehicular', rol: 'Consulta', permisos: [] },
+    { id: 'de9a0000-0000-4000-8000-000000000005', nombre: 'Jurídico', rol: 'Jurídico', permisos: ['notas', 'inactivas'] },
+  ],
   /** Áreas que atienden alarmas. Monitoreo: por estación y con turnos. Seguridad Vial: toda la flota, sin turnos ni SLA. */
   BANDEJAS: { monitoreo: 'Monitoreo', seguridad_vial: 'Seguridad Vial' },
+  /** Clasificación de las conductas de Seguridad Vial (tipos_incidencia). Los demás tipos son de Monitoreo. */
+  CLASIFICACION_SV: 'Seguridad Vial',
   /** Seguridad Vial: cómo se cierra un evento revisado que NO genera reporte. */
   RESULTADOS_REVISION_SV: ['Sin conducta de riesgo', 'Falso positivo', 'Conducta menor (sin reporte)'],
   FOLIO_PREFIJO_SV: 'GAL-SV',
-  ROLES_SUPERVISION: ['Supervisor', 'Admin'],      // ven todas las estaciones, reasignan y ven desempeño
-  ROLES_CON_TURNO: ['Monitorista'],                // deben iniciar turno para operar la consola
+  /** Roles que no dependen de un departamento. Lo que pueden hacer lo define su perfil (PerfilService), no esta lista. */
+  ROLES_PERSONAL: ['Monitorista', 'Supervisor', 'Seguridad Vial', 'Admin', 'Perfil'],
   FOLIO_PREFIJO: 'GAL-TCK',
 
   /** Turnos de 8 h, operación 24/7. `fin` < `inicio` significa que cruza medianoche. */
@@ -113,13 +177,19 @@ const CONFIG = {
     { id: 'vespertino', nombre: 'Vespertino', inicio: 14, fin: 22 },
     { id: 'nocturno',   nombre: 'Nocturno',   inicio: 22, fin: 6 },
   ],
+  /** Turnos de 12 h que también puede elegir el monitorista al iniciar (horas de inicio, editables en Parámetros). */
+  TURNOS_12H: { DIURNO: 6, NOCTURNO: 18 },
+  TURNO_ENTRADA_ANTICIPADA_MIN: 60,  // se puede iniciar un horario hasta 60 min antes de que empiece
   TURNO_TOLERANCIA_RETARDO_MIN: 10,
-  TURNO_CIERRE_AUTOMATICO_H: 9,     // un turno abierto más de 9 h se entrega automáticamente
+  TURNO_CIERRE_DESPUES_FIN_H: 1,     // un turno sin entregar se cierra solo 1 h después de su fin programado
+  TURNO_ENTREGA_AL_SALIR: true,      // "Salir" obliga a entregar el turno (quien se retira ya cerró su turno)
+  TURNO_CIERRE_AUTOMATICO_H: 9,      // solo para turnos anteriores sin fin programado
 
   AUTH: {
     SESION_HORAS: 10,               // duración máxima de una sesión
     SESION_INACTIVIDAD_MIN: 120,    // sin actividad (la consola refresca cada 20 s)
-    MAX_INTENTOS: 5,                // intentos fallidos antes de bloquear
+    INTENTOS_LIBRES: 3,             // fallos seguidos sin espera; después: 5 s, 10 s, 20 s… (máx. 5 min)
+    MAX_INTENTOS: 10,               // fallos seguidos antes de bloquear BLOQUEO_MIN (alguien ajeno no puede dejar sin acceso a un monitorista en segundos)
     BLOQUEO_MIN: 15,
     PBKDF2_ITERACIONES: 2000,       // limitado por Apps Script; en producción usar bcrypt/argon2
     PASSWORD_MIN: 8,

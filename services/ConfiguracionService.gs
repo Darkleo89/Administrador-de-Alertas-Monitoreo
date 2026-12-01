@@ -5,9 +5,9 @@
  */
 const ConfiguracionService = {
   resumen: function (usuario) {
-    const esAdmin = usuario.rol === 'Admin';
+    const esAdmin = PerfilService.esAdmin(usuario);
     const ahora = Date.now();
-    const usuarios = DB.table('usuarios').all().filter((u) => u.activo !== false);
+    const usuarios = DB.table('usuarios').where((u) => u.activo !== false && u.acceso !== false);
     const estaciones = DB.table('estaciones').all().filter((e) => e.activa !== false);
     const grupos = {};
     estaciones.forEach((e) => { const g = CatalogoService.clave(e.grupo); if (g) grupos[g] = true; });
@@ -19,11 +19,12 @@ const ConfiguracionService = {
       es_admin: esAdmin,
       personas: {
         usuarios_activos: usuarios.length,
-        bloqueados: usuarios.filter((u) => u.bloqueado_hasta && new Date(u.bloqueado_hasta).getTime() > ahora).length,
+        bloqueados: usuarios.filter((u) => AuthService.estaBloqueado(u)).length,
         clave_temporal: usuarios.filter((u) => u.debe_cambiar_password === true).length,
-        analistas_sv: usuarios.filter((u) => u.rol === 'Seguridad Vial').length,
+        analistas_sv: usuarios.filter((u) => PerfilService.esAnalistaSV(u)).length,
         estaciones_activas: estaciones.length,
         grupos_apoyo: Object.keys(grupos).length,
+        unidades_varias: (function () { try { return JSON.parse(Parametros.get('unidades_varias_estaciones') || '[]').length; } catch (e) { return 0; } })(),
       },
       catalogos: {
         por_validar: porValidar,
@@ -35,21 +36,34 @@ const ConfiguracionService = {
 
     const cob = CatalogoService.cobertura();
     const listas = DB.table('listas_distribucion').all().filter((l) => l.activa !== false);
-    const sinCorreos = listas.filter((l) => !String(l.correos || '').trim()).map((l) => l.nombre);
-    if (!listas.some((l) => l.es_seguridad_vial === true)) sinCorreos.push('Lista Seguridad Vial');
-    out.avisos = { listas_activas: listas.length, sin_correos: sinCorreos, huecos: cob.huecos || 0, dobles: cob.dobles || 0 };
+    const conDeptos = DepartamentoService.activo();
+    const sinCorreos = listas.filter((l) => !(conDeptos && !DepartamentoService.conCopia_(l)) && !DistribucionService.vigentes(CatalogoService.correos_(l)).length).map((l) => l.nombre);
+    out.avisos = { listas_activas: listas.length, sin_correos: sinCorreos, huecos: cob.huecos || 0, dobles: cob.dobles || 0, distribucion: DistribucionService.resumen(), contactos: conDeptos ? null : ContactoService.resumen(),
+      departamentos: DepartamentoService.estado() };
 
     const alertas = DB.table('alertas_samsara').all();
     const semana = ahora - 7 * 864e5;
     out.samsara = {
       ingesta_ultima: Parametros.get('samsara_ultima_sync') || '',
       ingesta_error: Parametros.get('samsara_ultimo_error') || '',
+      consulta_seg: CONFIG.SAMSARA.CONSULTA_CADA_SEG, respaldo_min: CONFIG.SAMSARA.RESPALDO_CADA_MIN,
+      sla_min: CONFIG.SAMSARA.SLA_REVISION_CADA_MIN, sla_ultima: Parametros.get('sla_ultima_revision') || '',
+      mantenimiento_min: CONFIG.SAMSARA.MANTENIMIENTO_CADA_MIN, mantenimiento_ultimo: Parametros.get('mantenimiento_ultimo') || '',
+      catalogos_min: CONFIG.SAMSARA.SYNC_ESTACIONES_MIN, max_antiguedad_h: CONFIG.SAMSARA.MAX_ANTIGUEDAD_EVENTO_H,
+      ultimo_salto: (function () { try { return JSON.parse(Parametros.get('samsara_ultimo_salto') || 'null'); } catch (e) { return null; } })(),
       estaciones_ultima: Parametros.get('estaciones_ultima_sync') || '',
       estaciones_error: Parametros.get('estaciones_ultimo_error') || '',
       catalogos_error: Parametros.get('catalogos_ultimo_error') || '',
       alertas_ultima: Parametros.get('alertas_samsara_sync') || '',
+      alertas_leidas_hasta: Parametros.get('samsara_alertas_ultimo') || '',
+      camaras_leidas_hasta: Parametros.get('samsara_camaras_leidas_hasta') || '',
+      revision: (function () { try { return JSON.parse(Parametros.get('samsara_revision') || 'null'); } catch (e) { return null; } })(),
+      revision_min: CONFIG.SAMSARA.REVISION_HUECOS_CADA_MIN, revision_ventana_min: CONFIG.SAMSARA.REVISION_HUECOS_VENTANA_MIN,
+      recuperando_hasta: (function () { const h = Parametros.get('samsara_recuperar_hasta'); return h && new Date(h).getTime() > ahora ? h : ''; })(),
+      alertas_atraso_min: Number(Parametros.get('samsara_alertas_atraso_min') || 0),
+      ignorados: (function () { try { return JSON.parse(Parametros.get('samsara_ignorados') || 'null'); } catch (e) { return null; } })(),
       alertas_nuevas_7d: alertas.filter((a) => a.origen !== 'seguridad' && a.creado_en && new Date(a.creado_en).getTime() >= semana).map((a) => a.nombre),
-      alertas_ya_no_existen: alertas.filter((a) => a.en_samsara === false && AlertasSamsaraService.destinoDe(a) !== 'ninguno').length,
+      alertas_ya_no_existen: alertas.filter((a) => a.en_samsara === false && a.archivada !== true && AlertasSamsaraService.destinoDe(a) !== 'ninguno').length,
       etiquetas_sin_asignar: DB.table('etiquetas_samsara').where((e) => e.activo !== false && (!e.uso || e.uso === 'sin_asignar')).length,
     };
     // Espacio: lo que ocupan las evidencias registradas y el uso de la cuenta de Google (integración Archivos)

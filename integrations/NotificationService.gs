@@ -1,7 +1,5 @@
 /**
- * Envío de tickets y escalamientos por correo (MailApp).
- * Con la web app ejecutándose como el usuario que accede, el correo sale de la cuenta del monitorista.
- * En producción se reemplaza por un servicio SMTP/API con la misma interfaz.
+ * Arma los correos de tickets y escalamientos. La entrega la hace `Correo` (MailApp en pruebas, SMTP en producción).
  */
 const NotificationService = {
   /**
@@ -21,31 +19,58 @@ const NotificationService = {
       '', t.descripcion, '', 'Atentamente, ' + p.datos.monitorista.nombre,
     ].join('\n');
     const opciones = remitente.email ? { replyTo: remitente.email } : {};
-    MailApp.sendEmail(Object.assign(opciones, {
+    const asunto = t.tipo_id || t.bandeja === 'seguridad_vial' ? Plantillas.asunto(t) : urgente + '[' + t.folio + '] Reporte de incidencia · ' + (t.tipo_evento || t.categoria) + ' · Unidad ' + t.unidad_id;
+    Correo.enviar(Object.assign(opciones, {
       name: t.bandeja === 'seguridad_vial' ? 'Seguridad Vial GAL' : 'Monitoreo GAL',
       to: destinatarios.join(','),
-      subject: t.tipo_id || t.bandeja === 'seguridad_vial' ? Plantillas.asunto(t) : urgente + '[' + t.folio + '] Reporte de incidencia · ' + (t.tipo_evento || t.categoria) + ' · Unidad ' + t.unidad_id,
+      subject: asunto,
       htmlBody: p.html,
       body: texto,
       inlineImages: p.inlineImages,
       attachments: p.adjuntos,
     }));
+    return { asunto: asunto, html: p.html, pdf: p.pdf, imagenes: p.imagenes };
   },
 
-  enviarEscalamiento: function (ticket, motivo, destinatarios) {
+  /** Fe de erratas o Seguimiento. p = ReporteService.paqueteCorreo(...) con su asunto. */
+  enviarCambios: function (p, destinatarios, remitente) {
+    const c = p.datos.cambios;
+    const lineas = (titulo, l) => { const v = l.filter((x) => !x.interno); return v.length ? ['', titulo].concat(v.map((x) => '- ' + x.etiqueta + ': ' + (x.antes ? '"' + x.antes + '" → ' : '') + (x.despues === '' ? '(se quitó)' : '"' + x.despues + '"'))) : []; };
+    const texto = [p.asunto].concat(c.motivos.length ? ['Motivo: ' + c.motivos.join(' · ')] : [], lineas('Correcciones:', c.correcciones), lineas('Información nueva o actualizada:', c.novedades),
+      ['', 'El reporte completo y actualizado va en el PDF adjunto.', 'Enviado por ' + c.autor]).join('\n');
+    Correo.enviar(Object.assign(remitente && remitente.email ? { replyTo: remitente.email } : {}, {
+      name: p.datos.ticket.bandeja === 'seguridad_vial' ? 'Seguridad Vial GAL' : 'Monitoreo GAL', to: destinatarios.join(','), subject: p.asunto,
+      htmlBody: p.html, body: texto, inlineImages: p.inlineImages, attachments: p.adjuntos,
+    }));
+    return { asunto: p.asunto, html: p.html, pdf: p.pdf, imagenes: p.imagenes };
+  },
+
+  /** A quien recibió el reporte por error: solo el folio, sin datos del evento ni PDF. */
+  enviarAvisoError: function (ticket, destinatarios) {
+    const asunto = '[FE DE ERRATAS] Reporte enviado por error · ' + ticket.folio;
+    const texto = 'El reporte ' + ticket.folio + ' se te envió por error y no te corresponde. Por favor, elimínalo y no lo compartas. Disculpa la molestia.';
+    const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1d2330;background:#ffffff;padding:12px"><h2 style="color:#b91c1c;margin:0 0 8px">Fe de erratas</h2><p>' + this.esc_(texto) +
+      '</p><p style="color:#555;font-size:12px">' + this.esc_(CONFIG.EMPRESA) + ' · Sistema de Monitoreo de Incidencias</p></div>';
+    Correo.enviar({ name: ticket.bandeja === 'seguridad_vial' ? 'Seguridad Vial GAL' : 'Monitoreo GAL', to: destinatarios.join(','), subject: asunto, htmlBody: html, body: texto });
+    return { asunto: asunto, html: html };
+  },
+
+  /** cambios: los que aún no se habían enviado (TicketVersionService.sinEnviar), para que el correo los indique. */
+  enviarEscalamiento: function (ticket, motivo, destinatarios, cambios) {
     if (ticket.tipo_id) {
       // Modelo nuevo: el mismo correo del ticket, a la misma lista, con banda roja de ESCALADO y el motivo.
-      const p = ReporteService.paqueteCorreo(ticket.id);
+      const p = ReporteService.paqueteCorreo(ticket.id, { cambios: cambios });
       const banda = '<div style="font-family:Arial,sans-serif;background:#b91c1c;color:#fff;padding:12px 16px;font-size:16px;font-weight:bold;max-width:900px">' +
         '⚠ TICKET ESCALADO — requiere atención inmediata<div style="font-size:13px;font-weight:normal;margin-top:4px">Motivo: ' + this.esc_(motivo) +
         ' · Primer estatus: ' + (ticket.primer_estatus_en ? this.fmt_(ticket.primer_estatus_en) : 'SIN REGISTRAR') + '</div></div>';
-      MailApp.sendEmail({
+      const asunto = '[ESCALADO] ' + Plantillas.asunto(p.datos.ticket);
+      Correo.enviar({
         name: 'Monitoreo GAL', to: destinatarios.join(','),
-        subject: '[ESCALADO] ' + Plantillas.asunto(p.datos.ticket),
+        subject: asunto,
         htmlBody: banda + p.html, body: 'TICKET ESCALADO. Motivo: ' + motivo + '\n\n' + Plantillas.asunto(p.datos.ticket),
         inlineImages: p.inlineImages, attachments: p.adjuntos,
       });
-      return;
+      return { asunto: asunto, html: banda + p.html, pdf: p.pdf, imagenes: p.imagenes };
     }
     const filas = [
       ['Folio', ticket.folio], ['Motivo', motivo], ['Categoría', ticket.categoria],
@@ -53,13 +78,17 @@ const NotificationService = {
       ['Primer estatus', ticket.primer_estatus_en ? this.fmt_(ticket.primer_estatus_en) : 'SIN REGISTRAR'],
       ['Ubicación', this.mapa_(ticket.lat, ticket.lng)],
     ];
-    MailApp.sendEmail({
+    if (cambios) filas.push(['Cambios que aún no se habían enviado', cambios.difs.filter((x) => !x.interno).map((x) => x.etiqueta + ': ' + (x.despues || '(se quitó)')).join('; ')]);
+    const asunto = '[ESCALAMIENTO] [' + ticket.folio + '] ' + ticket.categoria + ' - Unidad ' + ticket.unidad_id;
+    const html = this.html_('Escalamiento de incidencia', filas);
+    Correo.enviar({
       name: 'Monitoreo GAL',
       to: destinatarios.join(','),
-      subject: '[ESCALAMIENTO] [' + ticket.folio + '] ' + ticket.categoria + ' - Unidad ' + ticket.unidad_id,
-      htmlBody: this.html_('Escalamiento de incidencia', filas),
+      subject: asunto,
+      htmlBody: html,
       body: filas.map((f) => f[0] + ': ' + String(f[1]).replace(/<[^>]+>/g, '')).join('\n'),
     });
+    return { asunto: asunto, html: html };
   },
 
   esc_: function (v) {

@@ -8,14 +8,23 @@
 <body>
   <!-- ===== LOGIN ===== -->
   <div id="pantalla-login" class="pantalla" hidden>
-    <form class="login-box" id="form-login" autocomplete="on">
-      <h1>Monitoreo de Flota</h1>
-      <p class="muted">Central de Monitoreo · Transportes GAL</p>
-      <label>Usuario<input name="usuario" autocomplete="username" required></label>
-      <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="btn grande" type="submit">Entrar</button>
-      <p id="login-error" class="ko small"></p>
-    </form>
+    <div>
+      <form class="login-box" id="form-login" autocomplete="on">
+        <div class="login-marca">
+          <svg class="marca" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path class="ruta" d="M5 24c4-9 8 2 12-6s7-6 10-12"/><circle cx="5" cy="24" r="2.6" fill="currentColor" stroke="none"/><circle cx="27" cy="6" r="3.2" opacity=".35" fill="currentColor" stroke="none"/><circle cx="27" cy="6" r="1.6" fill="currentColor" stroke="none"/></svg>
+          <div><h1>Monitoreo de Flota</h1><p class="muted small">Central de Monitoreo · Transportes GAL</p></div>
+        </div>
+        <label>Usuario<input name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+        <label>Contraseña
+          <span class="campo-clave"><input name="password" id="login-password" type="password" autocomplete="current-password" required>
+            <button type="button" class="ver-clave" data-para="login-password" aria-label="Mostrar contraseña" aria-pressed="false"></button></span>
+          <span class="mayus" id="login-mayus" hidden>Bloq Mayús está activado</span>
+        </label>
+        <button class="btn grande" type="submit">Entrar</button>
+        <p id="login-error" class="ko small" role="alert"></p>
+      </form>
+      <p class="login-pie">Transportes GAL · acceso solo para personal autorizado</p>
+    </div>
   </div>
 
   <!-- ===== CAMBIO DE CONTRASEÑA ===== -->
@@ -37,6 +46,8 @@
     <form class="login-box" id="form-turno">
       <h1>Iniciar turno</h1>
       <p id="turno-info" class="info"></p>
+      <label>Tu horario de hoy<select name="horario" required></select></label>
+      <div id="turno-horario" class="muted small"></div>
       <label>Estación que vas a cubrir<select name="estacion" required></select></label>
       <button class="btn grande" type="submit">Iniciar turno</button>
       <button class="btn sec" type="button" onclick="salir()">Salir</button>
@@ -47,26 +58,31 @@
   <!-- ===== APLICACIÓN ===== -->
   <div id="pantalla-app" hidden>
     <header>
-      <h1>Monitoreo de Flota</h1>
+      <h1><svg class="marca" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path class="ruta" d="M5 24c4-9 8 2 12-6s7-6 10-12"/><circle cx="5" cy="24" r="2.6" fill="currentColor" stroke="none"/><circle cx="27" cy="6" r="3.2" opacity=".35" fill="currentColor" stroke="none"/><circle cx="27" cy="6" r="1.6" fill="currentColor" stroke="none"/></svg>Monitoreo de Flota</h1>
       <div class="hdr-right">
-        <span id="sync" class="muted"></span>
-        <span id="hdr-turno" class="muted"></span>
-        <span id="usuario" class="muted"></span>
-        <button class="btn hdr" id="btn-entregar" hidden onclick="entregarTurno()">Entregar turno</button>
-        <button class="btn hdr sec" onclick="mostrarPassword(true)">Contraseña</button>
-        <button class="btn hdr sec" onclick="salir()">Salir</button>
+        <span id="sync" class="sin" role="status"></span>
+        <button class="btn hdr sec" id="btn-hdr-menu" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="hdr-menu" onclick="menuCuenta()" title="Cuenta y turno"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="solo-lector">Cuenta y turno</span></button>
+        <div class="hdr-menu" id="hdr-menu">
+          <span id="hdr-turno" class="muted"></span>
+          <span id="usuario" class="muted"></span>
+          <button class="btn hdr" id="btn-entregar" hidden onclick="entregarTurno()">Entregar turno</button>
+          <button class="btn hdr sec" id="btn-tema" onclick="tema.siguiente()" title="Cambiar entre modo claro, oscuro o el del equipo" aria-label="Cambiar tema"></button>
+          <button class="btn hdr sec" onclick="mostrarPassword(true)">Contraseña</button>
+          <button class="btn hdr sec" onclick="salir()">Salir</button>
+        </div>
       </div>
     </header>
 
     <nav id="tabs">
       <button data-tab="consola">Consola de alarmas</button>
+      <button data-tab="mis">Mis tickets</button>
       <button data-tab="reportes">Reportes</button>
       <button data-tab="desempeno">Desempeño</button>
       <button data-tab="turnos">Turnos</button>
       <button data-tab="eta">Citas / ETA</button>
       <button data-tab="inactivas">Unidades detenidas</button>
       <button data-tab="capacitacion">Capacitación</button>
-      <button data-tab="config" class="nav-config">⚙ Configuración</button>
+      <button data-tab="config" class="nav-config"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/></svg> Configuración</button>
     </nav>
 
     <main>
@@ -79,22 +95,51 @@
           <label id="filtro-estacion-wrap" hidden>Estación
             <select id="filtro-estacion"></select>
           </label>
-          <span id="contadores" class="muted"></span>
           <span class="spacer"></span>
+          <button class="btn sec" id="btn-sonido" onclick="aviso.alternar()">Sonido</button>
+          <button class="btn sec" onclick="formSonido()" title="Elegir sonido, volumen y repetición" aria-label="Configurar sonido"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
           <button class="btn" onclick="abrirManual()">+ Registrar alarma manual</button>
         </div>
+        <div id="resumen" class="resumen" role="group" aria-label="Resumen de la consola"></div>
+        <div id="aviso-nuevas" class="aviso-nuevas" hidden onclick="aviso.cerrarBanner()"></div>
         <div class="cols">
           <div class="col">
             <h2>Nuevas <span id="n-nuevas" class="badge"></span></h2>
-            <div id="lst-nuevas" class="cards"></div>
+            <div id="lst-nuevas" class="cards"><div class="esq" aria-hidden="true"><i></i><i></i><i></i></div><div class="esq" aria-hidden="true"><i></i><i></i><i></i></div></div>
           </div>
           <div class="col">
             <h2>En atención <span id="n-atencion" class="badge"></span></h2>
-            <div id="lst-atencion" class="cards"></div>
+            <div id="lst-atencion" class="cards"><div class="esq" aria-hidden="true"><i></i><i></i><i></i></div></div>
           </div>
         </div>
-        <h2>Tickets en seguimiento <span id="n-tickets" class="badge"></span></h2>
-        <div id="tbl-tickets" class="tbl"></div>
+        <div id="zona-correcciones" hidden>
+          <h2>Correcciones pendientes <span id="n-correcciones" class="badge"></span></h2>
+          <div id="lst-correcciones" class="cards"></div>
+        </div>
+        <div id="zona-envios" hidden>
+          <h2>Pendientes de envío <span id="n-envios" class="badge"></span></h2>
+          <p class="muted small" id="envios-dias"></p>
+          <div id="lst-envios" class="cards"></div>
+        </div>
+        <div id="zona-tickets" hidden>
+          <h2 id="h-tickets">Tickets anteriores por cerrar <span id="n-tickets" class="badge"></span></h2>
+          <p class="muted small">Conservan sus plazos y acciones anteriores. Ciérralos cuando terminen.</p>
+          <div id="tbl-tickets" class="tbl tbl-tickets"></div>
+        </div>
+        <p class="muted small">Los tickets generados están en <b>Reportes</b>. Para agregar novedades o corregirlos, usa <b>Más → Corregir o dar seguimiento</b>.</p>
+      </section>
+
+      <!-- MIS TICKETS -->
+      <section id="mis" class="tab">
+        <h2>Mis tickets <span id="mis-n" class="badge" role="status" hidden></span></h2>
+        <div class="toolbar">
+          <input id="mis-texto" placeholder="Folio, unidad, conductor, incidencia…" aria-label="Buscar en mis tickets">
+          <label class="en-linea"><input type="checkbox" id="mis-nuevos"> Solo nuevos</label>
+          <span class="spacer"></span>
+          <button class="btn sec" onclick="cargar.mis()">Actualizar</button>
+        </div>
+        <div id="tbl-mis" class="tbl tbl-tickets" style="margin-top:12px"></div>
+        <p id="mis-dias" class="muted small"></p>
       </section>
 
       <!-- REPORTES (PDF descargable) -->
@@ -117,16 +162,17 @@
         <div class="toolbar">
           <label>Desde <input type="date" id="d-desde"></label>
           <label>Hasta <input type="date" id="d-hasta"></label>
-          <label>Turno <select id="d-turno"><option value="">Todos</option><option value="matutino">Matutino 06–14</option><option value="vespertino">Vespertino 14–22</option><option value="nocturno">Nocturno 22–06</option></select></label>
+          <label>Turno <select id="d-turno"><option value="">Todos</option><option value="matutino">Matutino 06–14</option><option value="vespertino">Vespertino 14–22</option><option value="nocturno">Nocturno 22–06</option><option value="diurno12">Diurno 12 h</option><option value="nocturno12">Nocturno 12 h</option></select></label>
           <label id="d-bandeja-wrap" hidden>Área <select id="d-bandeja"></select></label>
           <label id="d-estacion-wrap" hidden>Estación <select id="d-estacion"></select></label>
           <button class="btn" onclick="cargar.desempeno()">Actualizar</button>
         </div>
         <div id="kpis" class="kpis"></div>
         <div id="tbl-desempeno" class="tbl"></div>
-        <p class="muted small">Tiempos en minutos. "Tomar" = desde que llega la alarma hasta que un monitorista la toma.
-          "Ticket" = desde que llega hasta que el ticket se envía al área (meta ≤ <span id="meta-ticket"></span> min).
-          "1er estatus en SLA" = seguimiento registrado dentro de 40 min. "Retardos" = inicio de turno con más de 10 min de retraso.</p>
+        <p class="muted small">Tiempos en minutos. <b>Tomar:</b> desde que llega la alarma hasta que alguien la toma por primera vez (meta: <span id="meta-ticket"></span> min o menos).
+          <b>Atención:</b> desde que se toma hasta generar el ticket o descartarla. <b>A tiempo:</b> dentro del plazo de la alarma; las pendientes cuentan cuando vence su plazo.
+          La primera nota también se cumple al generar el ticket o descartar. Si cambió de turno o se reasignó, cuenta para quien la terminó. <b>Retardos:</b> inicio de turno con más de 10 min de retraso.</p>
+        <p class="muted small" id="des-anteriores" hidden><b>Anteriores:</b> casos tomados antes de este cambio. Se miden con sus reglas: de que llega la alarma al ticket y primer estatus después de enviarlo.</p>
       </section>
 
       <!-- TURNOS (supervisión) -->
@@ -138,7 +184,7 @@
       </section>
 
       <!-- USUARIOS (supervisión / admin) -->
-      <!-- CONFIGURACIÓN: menú lateral por grupos (se arma en App.html según el rol) -->
+      <!-- CONFIGURACIÓN: menú lateral por grupos (se arma en App.html según el perfil) -->
       <section id="config" class="tab">
         <div class="config">
           <aside class="config-menu" id="config-menu"></aside>
@@ -153,11 +199,13 @@
 
         <div id="sub-usuarios" class="sub" hidden>
           <div class="toolbar">
-            <input id="u-buscar" placeholder="Buscar usuario o nombre…">
+            <input id="u-buscar" placeholder="Buscar usuario, nombre o correo…" aria-label="Buscar usuario">
+            <select id="u-filtro" aria-label="Mostrar"><option value="activos">Activos</option><option value="faltan">Por completar</option><option value="otros">De baja o sin acceso</option><option value="todos">Todos</option></select>
             <span class="spacer"></span>
+            <button class="btn sec" id="btn-perfiles" onclick="formPerfiles()" hidden>Perfiles</button>
             <button class="btn" onclick="formUsuario()">+ Nuevo usuario</button>
           </div>
-          <div id="tbl-usuarios" class="tbl" style="margin-top:8px"></div>
+          <div id="tbl-usuarios" class="tbl tbl-tickets" style="margin-top:8px"></div>
         </div>
 
         <div id="sub-estaciones" class="sub" hidden>
@@ -178,10 +226,11 @@
         <div id="sub-samsara" class="sub" hidden>
           <details class="ayuda" data-ayuda="samsara" open>
             <summary>¿Cómo funciona esta sección?</summary>
-            <p><b>Qué es:</b> el estado de la conexión con Samsara (solo lectura). Las alarmas se leen cada minuto; estaciones, unidades, catálogos y la lista de alertas, cada hora. Si algo falla, aquí aparece el error.</p>
+            <p><b>Qué es:</b> el estado de la conexión con Samsara y de las tareas automáticas. Las alarmas nuevas se buscan cada minuto mientras alguien tiene la consola abierta; lo demás (SLA, direcciones, turnos y catálogos) tiene su propio intervalo, que se cambia en Sistema → Parámetros → Frecuencia de actualización. Si necesitas ver un cambio de inmediato, usa <b>Actualizar todo ahora</b>. Si algo falla, aquí aparece el error.</p>
           </details>
           <div class="toolbar"><span class="spacer"></span>
-            <button class="btn" onclick="sincronizarEstaciones(this)">Sincronizar ahora</button></div>
+            <button class="btn sec" onclick="formReleer()">Recuperar desde…</button>
+            <button class="btn" onclick="actualizarTodo(this)">↻ Actualizar todo ahora</button></div>
           <div id="tbl-samsara" class="tbl" style="margin-top:8px"></div>
         </div>
 
@@ -226,17 +275,17 @@
             <div class="ayuda-grid">
               <div><b>Qué significa cada columna</b>
                 <ul>
-                  <li><b>Clasificación:</b> <span class="pill rojo">Ocurrencia</span> = siniestro. El asunto lleva "OCURRENCIA" (<i>A-126 - OCURRENCIA DAÑO A INFRAESTRUCTURA</i>) y normalmente se escala de inmediato. <b>Incidencia</b> = todo lo demás.</li>
+                  <li><b>Clasificación:</b> <span class="pill rojo">Ocurrencia</span> = siniestro. El asunto lleva "OCURRENCIA" (<i>A-126 - OCURRENCIA DAÑO A INFRAESTRUCTURA</i>) y normalmente se marca como urgente. <span class="pill morado">Seguridad Vial</span> = conducta de riesgo, sin SLA. <b>Incidencia</b> = todo lo demás de Monitoreo.</li>
                   <li><b>Severidad:</b> el orden de prioridad en la consola (crítica primero).</li>
-                  <li><b>1er estatus:</b> minutos que tiene el área para dar el primer seguimiento. "general" = el valor de Parámetros.</li>
-                  <li><b>Escalamiento:</b> minutos antes de escalar si nadie atiende. "inmediato" = se escala al enviar; "según zona" = 1 h en alto riesgo, 2 h en zona segura.</li>
+                  <li><b>Primera nota:</b> minutos desde que se toma la alarma. "general" = el valor de Parámetros.</li>
+                  <li><b>Generar ticket:</b> minutos desde que se toma la alarma. Al vencer, se escala en la consola, sin correo. "según zona" = los plazos de Parámetros; sin zona, se usa el de alto riesgo. <span class="pill rojo">Urgente</span> = el ticket se marca como escalado.</li>
                 </ul>
               </div>
               <div><b>Tareas comunes</b>
                 <ul>
-                  <li><b>Tipo nuevo:</b> <i>+ Nuevo tipo</i>. <b>Importante:</b> después ve a <i>Listas y cobertura</i> y asígnalo a una lista en cada circuito; mientras no lo hagas, sus tickets van a la lista de respaldo.</li>
+                  <li><b>Tipo o conducta nueva:</b> <i>+ Nuevo tipo</i>. Después agrégala a sus listas en <i>Listas y cobertura</i>. Si no tiene lista, será solo ticket.</li>
                   <li><b>Dejar de usar un tipo:</b> <i>Editar</i> → desmarca <i>Activo</i> (los tickets anteriores lo conservan).</li>
-                  <li><b>Cambiar tiempos de un tipo:</b> <i>Editar</i> → minutos de 1er estatus o escalamiento (vacío = valor general).</li>
+                  <li><b>Cambiar tiempos de un tipo:</b> <i>Editar</i> → minutos para la primera nota o para generar el ticket (vacío = valor general).</li>
                 </ul>
               </div>
             </div>
@@ -250,19 +299,19 @@
         <div id="sub-circuitos" class="sub" hidden>
           <details class="ayuda" data-ayuda="circuitos" open>
             <summary>¿Cómo funciona esta sección?</summary>
-            <p><b>Qué es:</b> la operación a la que pertenece cada unidad (Celaya, Península, Cerdo Vivo…). <b>El circuito decide a quién se envían los tickets:</b> cada circuito tiene sus propias listas de correo, con el personal de esa operación.</p>
+            <p><b>Qué es:</b> la operación a la que pertenece cada unidad (Celaya, Península, Cerdo Vivo…). <b>El circuito decide quién ve y recibe los tickets:</b> cada circuito tiene sus listas y cada usuario de un departamento tiene sus circuitos.</p>
             <p><b>De dónde sale el circuito de cada unidad:</b> de las etiquetas de Samsara dentro de <b>GRUPO GAL</b>. La equivalencia etiqueta → circuito se configura en <i>Etiquetas Samsara</i>. Si una unidad no tiene etiqueta (p. ej. un GPS portátil), el monitorista elige el circuito al hacer el ticket.</p>
             <div class="ayuda-grid">
               <div><b>Qué significa cada columna</b>
                 <ul>
                   <li><b>Unidades:</b> cuántas unidades de Samsara pertenecen al circuito (las unidades prestadas cuentan en sus dos circuitos).</li>
-                  <li><b>Listas de correo:</b> cuántas listas de distribución tiene el circuito (p. ej. Ocurrencia, Incidencia, Infracción y Fallas mecánicas). <b class="ko">0</b> = no tiene ninguna: todos sus tickets se envían a la lista de respaldo.</li>
+                  <li><b>Listas de correo:</b> cuántas listas de distribución tiene el circuito (p. ej. Ocurrencia, Incidencia, Infracción y Fallas mecánicas). <b>0</b> = no tiene ninguna: sus tickets son solo ticket.</li>
                 </ul>
               </div>
               <div><b>Agregar un circuito nuevo (3 pasos)</b>
                 <ol>
                   <li><i>+ Nuevo circuito</i> y escribe su nombre.</li>
-                  <li><i>Listas y cobertura</i> → <i>+ Nueva lista</i>: crea sus listas de correo y marca qué tipos recibe cada una.</li>
+                  <li><i>Usuarios</i> → agrega el circuito a quienes deben verlo. Después, crea sus listas en <i>Listas y cobertura</i>.</li>
                   <li><i>Etiquetas Samsara</i> → asigna la etiqueta de Samsara de esa operación a este circuito.</li>
                 </ol>
               </div>
@@ -272,33 +321,114 @@
           <div id="tbl-circuitos" class="tbl" style="margin-top:10px"></div>
         </div>
 
-        <div id="sub-listas" class="sub" hidden>
-          <details class="ayuda" data-ayuda="listas" open>
+        <div id="sub-contactos" class="sub" hidden>
+          <details class="ayuda" data-ayuda="contactos" open>
             <summary>¿Cómo funciona esta sección?</summary>
-            <p><b>Qué es:</b> aquí se decide <b>quién recibe el correo de cada ticket</b>. Una <b>lista de distribución</b> es un grupo de correos de un circuito (p. ej. <i>Lista Celaya Ocurrencia</i>) que recibe ciertos tipos de incidencia.</p>
-            <p><b>Regla:</b> circuito de la unidad + tipo de incidencia → la lista de ese circuito que tiene ese tipo. Si ninguna lo tiene, el ticket va a la <b>lista de respaldo</b> (para que nunca se pierda).</p>
+            <p><b>Qué es:</b> aquí están quienes <b>reciben los tickets</b>, con su teléfono, correo, circuitos y etiquetas. Quienes <b>entran al sistema</b> están en <i>Usuarios</i>.</p>
             <div class="ayuda-grid">
-              <div><b>Cómo leer la matriz</b> (filas = tipos, columnas = circuitos)
+              <div><b>¿Qué recibe cada uno?</b>
                 <ul>
-                  <li><span class="muestra ok">Lista</span> el tipo tiene lista en ese circuito.</li>
-                  <li><span class="muestra hueco">⚠</span> no tiene lista: esos tickets van a la lista de respaldo. <b>Corrígelo.</b></li>
-                  <li><span class="muestra doble">A + B</span> está en dos listas: se envía a ambas (normalmente es un error).</li>
+                  <li><b>Contacto sin usuario:</b> solo recibe correos. No se entera de un Solo ticket.</li>
+                  <li><b>Contacto con usuario activo:</b> recibe sus correos y también ve los tickets en el sistema.</li>
+                  <li><b>Respaldo:</b> recibe lo que nadie más puede recibir. Debe tener un usuario activo.</li>
                 </ul>
               </div>
               <div><b>Tareas comunes</b>
                 <ul>
-                  <li><b>Corregir un ⚠ o mover un tipo:</b> da clic en la casilla y elige la lista.</li>
-                  <li><b>Agregar o quitar correos:</b> en la tabla de abajo, <i>Editar</i> la lista.</li>
-                  <li><b>Lista nueva:</b> <i>+ Nueva lista</i> → circuito, tipos que recibe y correos.</li>
-                  <li><b>Lista de respaldo:</b> recibe todo lo que no tiene lista. Mantén ahí a la jefatura de monitoreo.</li>
+                  <li><b>Alguien nuevo:</b> <i>+ Nuevo contacto</i>. Todo se captura en un solo formulario.</li>
+                  <li><b>Cambio de puesto:</b> <i>Reemplazar</i> pasa sus etiquetas a otro contacto.</li>
+                  <li><b>Ya no trabaja aquí:</b> usa <i>Dar de baja</i> y elige quitarle también el acceso. No se borra el historial.</li>
+                  <li><b>Datos por completar:</b> usa el filtro <i>Por revisar</i> (sin correo o por vincular).</li>
                 </ul>
               </div>
             </div>
           </details>
-          <h2>Matriz de cobertura <span id="cob-resumen" class="muted small"></span></h2>
+          <div id="con-estado"></div>
+          <div id="con-cuerpo" hidden>
+            <div class="toolbar env-titulo"><h2>Contactos de Alerta <span id="con-n" class="badge"></span></h2><span class="spacer"></span>
+              <input id="con-buscar" placeholder="Nombre, puesto, correo o teléfono…" aria-label="Buscar contacto" oninput="renderContactos()">
+              <select id="con-filtro" aria-label="Mostrar" onchange="renderContactos()"><option value="activos">Activos</option><option value="usuario">Pueden entrar</option><option value="solo">Sin acceso (solo correo)</option><option value="sin">Sin etiquetas</option><option value="revisar">Por revisar</option><option value="baja">Dados de baja</option><option value="todos">Todos</option></select>
+              <button class="btn" onclick="formContacto('')">+ Nuevo contacto</button></div>
+            <div id="con-tabla" class="tbl tbl-tickets"></div>
+          </div>
+        </div>
+
+        <div id="sub-envio" class="sub" hidden>
+          <details class="ayuda" data-ayuda="envio" open>
+            <summary>¿Cómo funciona esta sección?</summary>
+            <p><b>Qué es:</b> aquí decides <b>quién recibe cada ticket y cómo</b>. Cada tipo de incidencia tiene una <b>etiqueta</b> y cada etiqueta tiene su regla. Quién recibe qué se configura en <b>Contactos de Alerta</b>.</p>
+            <div class="ayuda-grid">
+              <div><b>Cómo se recibe</b>
+                <ul>
+                  <li><b>Ticket y correo:</b> se guarda y se envía por correo.</li>
+                  <li><b>Solo ticket:</b> queda en el sistema, sin correo. El monitorista puede enviarlo por correo.</li>
+                  <li><b>Prioridad:</b> excepción del contacto, excepción del circuito y regla general.</li>
+                  <li><b>Urgentes:</b> siempre se envían por correo.</li>
+                </ul>
+              </div>
+              <div><b>Tareas comunes</b>
+                <ul>
+                  <li><b>Cambiar una regla:</b> elige cómo se recibe la etiqueta. Antes de guardar verás a quién afecta.</li>
+                  <li><b>Excepción de un circuito:</b> abre su casilla en <i>¿Quién recibe?</i>.</li>
+                  <li><b>Separar un tipo:</b> crea una etiqueta a partir de otra y usa <i>Mover un tipo</i>.</li>
+                  <li><b>Revisar:</b> abre una casilla de <i>¿Quién recibe?</i> o usa <i>Probar</i>. No se envía nada.</li>
+                </ul>
+              </div>
+            </div>
+          </details>
+          <div id="env-estado"></div>
+          <div class="toolbar env-titulo"><h2>Etiquetas y reglas</h2><span class="spacer"></span><button class="btn sec" id="btn-env-mover" onclick="formMoverTipo()">Mover un tipo</button><button class="btn" id="btn-env-nueva" onclick="formEtiquetaTipo('')">+ Nueva etiqueta</button></div>
+          <div id="env-reglas" class="tbl tbl-tickets"></div>
+          <h2>¿Quién recibe?</h2>
+          <div id="env-matriz" class="tbl"></div>
+          <h2>Probar sin enviar</h2>
+          <form id="env-probar" class="toolbar" onsubmit="probarEnvio(event)">
+            <select name="circuito" aria-label="Circuito"></select>
+            <select name="tipo" aria-label="Tipo de incidencia"></select>
+            <select name="zona" aria-label="Zona de riesgo"><option value="segura">Zona segura</option><option value="alta">Alto riesgo</option><option value="amenaza_inmediata">Amenaza inmediata</option></select>
+            <button class="btn" type="submit">Probar</button>
+          </form>
+          <div id="env-resultado" class="ed-pasos" role="status"></div>
+        </div>
+
+        <div id="sub-listas" class="sub" hidden>
+          <details class="ayuda" data-ayuda="listas" open>
+            <summary>¿Cómo funciona esta sección?</summary>
+            <p>Cada lista es de un <b>circuito</b> y decide <b>qué departamentos ven</b> sus tickets y, si quieres, <b>a qué correos se manda copia</b>. Un usuario solo ve los tickets si la lista incluye <b>su departamento</b> y el ticket es de <b>uno de sus circuitos</b>.</p>
+            <div class="ayuda-grid">
+              <div><b>Qué pasa con cada ticket</b>
+                <ul>
+                  <li><b>Sin copia:</b> solo lo ven los usuarios. No reciben ningún aviso: tienen que entrar a revisar.</li>
+                  <li><b>Con copia:</b> también se manda a los correos escritos, y solo a esos.</li>
+                  <li><b>Sin lista:</b> es solo ticket y lo ve el personal de monitoreo o de Seguridad Vial.</li>
+                  <li><b>Urgentes:</b> usan las mismas reglas. Si deben mandar correo, marca la copia en su lista.</li>
+                  <li><b>Seguridad Vial:</b> funciona igual; solo elige sus conductas en la lista.</li>
+                </ul>
+              </div>
+              <div id="listas-ayuda"><b>Tareas comunes</b>
+                <ul>
+                  <li><b>Cambiar quién la ve o la copia:</b> usa <i>Editar</i> en la lista.</li>
+                  <li><b>Asignar o mover un tipo:</b> haz clic en su casilla de la matriz.</li>
+                  <li><b>Alguien ya no trabaja aquí:</b> si es usuario, dalo de baja en <i>Usuarios</i>. Si solo recibe correos, usa <i>Quitar o reemplazar un correo</i>.</li>
+                  <li><b>Un tipo que no todos deben ver:</b> ponlo en otra lista con los departamentos que sí deben verlo.</li>
+                </ul>
+              </div>
+            </div>
+          </details>
+          <div id="listas-estado"></div>
+          <div class="toolbar env-titulo"><h2>Listas</h2><span class="spacer"></span>
+            <input id="lst-buscar" placeholder="Lista, circuito, tipo o correo…" aria-label="Buscar lista" oninput="LST && renderListas()">
+            <button class="btn" id="btn-nueva-lista" onclick="formLista()">+ Nueva lista</button></div>
+          <div class="toolbar" id="listas-herramientas"><button class="btn sec" onclick="formVariasListas()">Agregar un departamento a varias listas</button>
+            <button class="btn sec" onclick="formCorreo()">Quitar o reemplazar un correo</button>
+            <button class="btn sec" onclick="formPerfiles()">Perfiles y departamentos</button></div>
+          <div id="tbl-listas" class="tbl tbl-tickets" style="margin-top:8px"></div>
+          <div class="toolbar env-titulo"><h2>Matriz de cobertura <span id="cob-resumen" class="muted small"></span></h2><span class="spacer"></span>
+            <select id="cob-area" aria-label="Área de la matriz" onchange="LST &amp;&amp; renderListas()"><option value="monitoreo">Monitoreo</option><option value="seguridad_vial">Seguridad Vial</option></select></div>
+          <p class="muted small" style="margin-top:0">✉ manda copia por correo · Solo ticket: no tiene lista · ⚠ tiene copia, pero ningún correo puede recibir · Rojo: está en dos listas</p>
           <div id="tbl-cobertura" class="tbl"></div>
-          <div class="toolbar" style="margin-top:14px"><h2 style="margin:0">Listas de distribución</h2><span class="spacer"></span><button class="btn" onclick="formLista()">+ Nueva lista</button></div>
-          <div id="tbl-listas" class="tbl" style="margin-top:8px"></div>
+          <div id="listas-bajas"></div>
+          <div id="listas-anterior"></div>
         </div>
 
         <div id="sub-etiquetas" class="sub" hidden>
@@ -353,7 +483,8 @@
                   <li><b>Nueva estación:</b> edita las alertas de su zona y márcala en <i>Estaciones que la ven</i>.</li>
                   <li><b>Una alerta suena demasiado:</b> bájale la severidad o cámbiala a <i>Nadie</i>.</li>
                   <li><b>Repetidas:</b> si la misma alerta se repite en la misma unidad mientras su alarma sigue abierta, no se crea otra; la tarjeta muestra <b>×N</b>.</li>
-                  <li><span class="pill amarillo">Ya no existe</span> o <span class="pill gris">Apagada en Samsara</span>: no llega nada aunque tenga destino.</li>
+                  <li><span class="pill gris">Apagada en Samsara</span>: no llega nada aunque tenga destino.</li>
+                  <li><span class="pill amarillo">Ya no existe</span>: Samsara ya no la entrega por su API. Están al final, en <i>Ya no existen en Samsara</i>. Si la borraron, pulsa <b>Quitar</b> (no se borra nada y regresa sola si vuelve a aparecer). Si sigue en Samsara, pulsa <b>Leer por enlace</b> para que sus alarmas vuelvan a llegar con la misma configuración.</li>
                 </ul>
               </div>
             </div>
@@ -370,6 +501,68 @@
         <div id="sub-areas" class="sub" hidden><div id="tbl-areas"></div></div>
 
 
+        <div id="sub-diseno" class="sub" hidden>
+          <details class="ayuda" data-ayuda="diseno" open>
+            <summary>¿Cómo funciona esta sección?</summary>
+            <p><b>Qué es:</b> el aspecto del <b>reporte PDF</b> y del <b>correo</b> del ticket: logos y colores corporativos. La información y su orden no cambian.</p>
+            <ul>
+              <li><b>Logos:</b> PNG o JPG de hasta 300 KB (de preferencia con fondo transparente o blanco). Se guardan al elegirlos.</li>
+              <li><b>Colores:</b> escribe el código hex de la marca (p. ej. <i>#1F4E79</i>) o elige uno de la <b>paleta</b> sacada del logo. Los cambios se ven en la vista previa y se aplican al pulsar <b>Guardar</b>.</li>
+              <li>La vista previa usa el ticket más reciente. Lo que se guarde aplica a los siguientes PDF y correos.</li>
+            </ul>
+          </details>
+          <div class="diseno">
+            <div class="diseno-form">
+              <div class="param-grupo"><h3>Logos</h3>
+                <div style="padding:10px 14px;display:grid;gap:10px">
+                  <div class="checks"><label><input type="radio" name="dis-logos" value="uno" onchange="opcionLogosDiseno()"> Solo el logo de la empresa</label>
+                    <label><input type="radio" name="dis-logos" value="dos" onchange="opcionLogosDiseno()"> Logo de la empresa + segundo logo a la derecha</label></div>
+                  <div><b class="small">Logo de la empresa (izquierda)</b><div id="dis-logo-izq" style="margin:6px 0"></div>
+                    <input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" onchange="subirLogoDiseno('izq', this)" aria-label="Subir logo de la empresa"></div>
+                  <div id="dis-der-wrap" hidden><b class="small">Segundo logo (derecha)</b><div id="dis-logo-der" style="margin:6px 0"></div>
+                    <input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" onchange="subirLogoDiseno('der', this)" aria-label="Subir segundo logo"></div>
+                </div></div>
+              <div class="param-grupo"><h3>Colores</h3>
+                <div style="padding:10px 14px;display:grid;gap:10px">
+                  <label class="fila-color">Principal <span class="muted small">(encabezados, folio, pie)</span>
+                    <span><input type="color" id="dis-principal" oninput="colorDiseno('principal')" aria-label="Color principal">
+                    <input id="dis-principal-hex" class="campo-tabla hex" maxlength="7" oninput="colorDiseno('principal', true)" aria-label="Código hex del color principal"></span></label>
+                  <label class="fila-color">Acento <span class="muted small">(líneas y detalles)</span>
+                    <span><input type="color" id="dis-acento" oninput="colorDiseno('acento')" aria-label="Color de acento">
+                    <input id="dis-acento-hex" class="campo-tabla hex" maxlength="7" oninput="colorDiseno('acento', true)" aria-label="Código hex del color de acento"></span></label>
+                  <div><b class="small">Paleta del logo</b> <span class="muted small">— clic para usar como</span>
+                    <span id="dis-objetivo" class="subnav" style="display:inline-flex;margin:0 0 0 6px"><button type="button" data-obj="principal" onclick="objetivoPaleta('principal')">Principal</button><button type="button" data-obj="acento" onclick="objetivoPaleta('acento')">Acento</button></span>
+                    <div id="dis-paleta" class="paleta"></div></div>
+                  <div class="toolbar"><button class="btn sec" onclick="restablecerDiseno()">Restablecer colores</button><span class="spacer"></span><button class="btn" onclick="guardarDiseno(this)">Guardar</button></div>
+                </div></div>
+            </div>
+            <div class="diseno-vista">
+              <div class="toolbar"><span id="dis-tipo" class="subnav" style="margin:0"><button type="button" data-tipo="pdf" onclick="tipoVistaDiseno('pdf')">Reporte PDF</button><button type="button" data-tipo="correo" onclick="tipoVistaDiseno('correo')">Correo</button></span>
+                <span id="dis-ticket" class="muted small"></span></div>
+              <iframe id="dis-vista" class="vista-reporte" title="Vista previa del diseño" sandbox></iframe>
+            </div>
+          </div>
+        </div>
+
+        <div id="sub-sonidos" class="sub" hidden>
+          <details class="ayuda" data-ayuda="sonidos" open>
+            <summary>¿Cómo funciona esta sección?</summary>
+            <p><b>Qué es:</b> el sonido que hace la consola cuando llega cada tipo de alarma, <b>igual en todas las estaciones</b>. Cada equipo solo decide su volumen y si el sonido está encendido.</p>
+            <ul>
+              <li><b>Suena cuando la alarma dice…</b>: un texto que aparezca en la categoría o en el tipo de la alarma (p. ej. <i>Accidente / Colisión</i>, <i>Conducción agresiva</i>, <i>Parada no autorizada</i>). No distingue mayúsculas ni acentos.</li>
+              <li><b>Orden:</b> si una alarma coincide con varias reglas, usa la de más arriba; si llegan varias juntas, suena la de más prioridad.</li>
+              <li><b>Voz:</b> además del sonido, dice en voz alta el nombre de la regla, la unidad y la estación (voz en español del equipo).</li>
+              <li><b>Repetir:</b> vuelve a sonar mientras haya alarmas de ese tipo sin tomar.</li>
+              <li>Lo que no coincide con ninguna regla suena con el sonido normal o de crítica de cada equipo (botón de ajustes en la consola).</li>
+            </ul>
+          </details>
+          <div class="toolbar"><span id="sonev-estado" class="muted small"></span><span class="spacer"></span>
+            <button class="btn sec" onclick="agregarReglaSonido()">+ Agregar evento</button>
+            <button class="btn" onclick="guardarReglasSonido(this)">Guardar</button></div>
+          <datalist id="dl-sonev"></datalist>
+          <div id="tbl-sonev" class="tbl" style="margin-top:8px"></div>
+        </div>
+
         <div id="sub-parametros" class="sub" hidden>
           <details class="ayuda" data-ayuda="parametros" open>
             <summary>¿Cómo funciona esta sección?</summary>
@@ -377,6 +570,24 @@
             <p>Los cambios <b>aplican de inmediato</b> a todo el sistema y quedan en la bitácora. <i>Restablecer</i> regresa al valor original. Los tiempos de un tipo de incidencia en particular se cambian en <i>Tipos de incidencia</i>.</p>
           </details>
           <div id="lst-parametros"></div>
+        </div>
+
+        <div id="sub-integraciones" class="sub" hidden>
+          <details class="ayuda" data-ayuda="integraciones" open>
+            <summary>¿Cómo funciona esta sección?</summary>
+            <p><b>Qué es:</b> la conexión del sistema en <b>producción</b> con el correo de la empresa (SMTP) y con los avisos inmediatos de Samsara (webhooks).</p>
+            <ul>
+              <li><b>Claves:</b> se guardan cifradas y nunca se vuelven a mostrar. Para cambiarlas o quitarlas se pide tu contraseña.</li>
+              <li><b>Si cambias el servidor, el puerto o el usuario del correo</b>, la contraseña guardada se borra, el correo se desactiva y hay que capturarla de nuevo.</li>
+              <li><b>"Administrado por el servidor":</b> sistemas puso ese dato en Docker y solo se cambia ahí.</li>
+              <li>Los cambios quedan en la bitácora, pero nunca el valor de una clave.</li>
+              <li><b>Receptor de pruebas:</b> recibe los webhooks de Samsara 1.0 y 2.0 en Apps Script. Reconoce la versión solo. Usa la <b>2.0</b> cuando puedas: dice exactamente qué alerta fue. La 1.0 tarda más, porque hay que buscar en Samsara a qué alerta corresponde.</li>
+            </ul>
+          </details>
+          <div id="int-aviso" class="info" role="note" hidden></div>
+          <div id="int-correo" class="param-grupo integ"></div>
+          <div id="int-receptor" class="param-grupo integ" hidden></div>
+          <div id="int-webhook" class="param-grupo integ"></div>
         </div>
 
         <div id="sub-bitacora" class="sub" hidden>
@@ -409,8 +620,8 @@
 
   <!-- MODAL genérico -->
   <div id="modal" class="modal" hidden>
-    <div class="modal-box">
-      <div class="modal-hdr"><h3 id="modal-titulo"></h3><button class="x" onclick="cerrarModal()">×</button></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+      <div class="modal-hdr"><h3 id="modal-titulo"></h3><button class="x" onclick="cerrarModal()" aria-label="Cerrar">×</button></div>
       <form id="modal-form" onsubmit="return false"></form>
       <div class="modal-ftr">
         <button class="btn sec" onclick="cerrarModal()">Cancelar</button>
@@ -420,7 +631,8 @@
   </div>
 
   <div id="cargando" hidden>Cargando…</div>
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <div id="anuncio" class="solo-lector" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <div id="fallo-arranque" hidden style="position:fixed;inset:0;background:#fff;color:#1d2330;padding:24px;font:15px Arial,sans-serif;z-index:99">
     <h2 style="color:#b91c1c;margin-top:0">La aplicación no pudo iniciar</h2>

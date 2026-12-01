@@ -3,9 +3,15 @@
  */
 const ReporteService = {
   /** Reúne todo lo que necesitan Plantillas.correo / Plantillas.reporte. */
-  datos: function (ticketId) {
-    const t = DB.table('tickets').find(ticketId);
-    if (!t) throw new Error('Ticket no encontrado.');
+  /** copia: la de una versión guardada (TicketVersionService); sin ella, los datos vigentes. version: { numero, tipo, fecha }. */
+  datos: function (ticketId, copia, version) {
+    const vigente = DB.table('tickets').find(ticketId);
+    if (!vigente) throw new Error('Ticket no encontrado.');
+    const t = copia ? Object.assign({}, vigente, copia.datos, copia.vista) : vigente;
+    const C = copia || TicketVersionService.actual_(vigente);
+    const filas = {};
+    DB.table('evidencias').where((e) => e.alarma_id === vigente.alarma_id).forEach((e) => { filas[e.id] = e; });
+    const archivos = C.evidencias.map((e) => filas[e.id]).filter(Boolean);
     const alarma = DB.table('alarmas').find(t.alarma_id) || {};
     const estacion = t.estacion_id ? DB.table('estaciones').find(t.estacion_id) : null;
     const u = AuthService.buscarPorUsuario(t.monitorista);
@@ -13,9 +19,10 @@ const ReporteService = {
       ticket: t, alarma: alarma, estacion: estacion,
       monitorista: { login: t.monitorista, nombre: (u && u.nombre) || t.monitorista },
       // Imágenes (captura y fotos) van en el cuerpo; PDF y videos son anexos (adjuntos o enlace).
-      evidencias: EvidenciaService.deAlarma(t.alarma_id).filter((e) => e.tipo === 'samsara' || e.tipo === 'foto'),
-      anexos: EvidenciaService.deAlarma(t.alarma_id).filter((e) => e.tipo === 'pdf' || e.tipo === 'video'),
-      seguimientos: DB.table('seguimientos').where((s) => s.ticket_id === t.id).sort((a, b) => new Date(a.creado_en) - new Date(b.creado_en)),
+      evidencias: archivos.filter((e) => e.tipo === 'samsara' || e.tipo === 'foto'),
+      anexos: archivos.filter((e) => e.tipo === 'pdf' || e.tipo === 'video'),
+      seguimientos: C.seguimientos,
+      version: version || (copia ? null : TicketVersionService.etiqueta(vigente)),
     };
   },
 
@@ -32,8 +39,16 @@ const ReporteService = {
     return d;
   },
 
-  pdfBlob: function (ticketId) {
-    const d = this.conImagenes_(this.datos(ticketId));
+  /** HTML del reporte completo de una versión (vista previa e historial). */
+  htmlReporte: function (ticketId, copia, version) {
+    const d = this.conImagenes_(this.datos(ticketId, copia, version));
+    d.diseno = DisenoReporteService.paraPlantilla();
+    return Plantillas.reporte(d);
+  },
+
+  pdfBlob: function (ticketId, copia, version) {
+    const d = this.conImagenes_(this.datos(ticketId, copia, version));
+    d.diseno = DisenoReporteService.paraPlantilla();
     return Archivos.htmlAPdf(Plantillas.reporte(d), this.nombreArchivo(d.ticket));
   },
 
@@ -41,7 +56,9 @@ const ReporteService = {
   pdfParaDescarga: function (ticketId, usuario) {
     const t = DB.table('tickets').find(ticketId);
     if (!t) throw new Error('Ticket no encontrado.');
-    if (!puedeVerEstacion_(usuario, t.estacion_id)) throw new Error('El ticket pertenece a otra estación.');
+    TicketVersionService.exigirLectura_(t, usuario);   // área, estación o etiquetas: un reporte de Seguridad Vial no lo ve Monitoreo
+    TicketVersionService.alDia(ticketId);
+    DistribucionService.marcarVisto(usuario, t);
     const blob = this.pdfBlob(ticketId);
     return { nombre: blob.getName(), base64: Archivos.pdfBase64(blob) };
   },
@@ -50,34 +67,69 @@ const ReporteService = {
    * Correo con el formato de la plantilla: { html, inlineImages, adjuntos }.
    * PDF y videos van adjuntos (de menor a mayor) mientras el correo no pase de CONFIG.EVIDENCIAS.CORREO_MAX_MB;
    * los que no caben se comparten y van como enlace.
+   * op (Fe de erratas y Seguimiento) = { copia, version, cambios, anexos: {id: true} }: solo se adjuntan los PDF y videos nuevos,
+   * y los que no caben NO se comparten por enlace público: se piden a la Central. En un escalamiento solo trae `cambios`.
    */
-  paqueteCorreo: function (ticketId) {
-    const d = this.datos(ticketId);
-    const inline = {};
+  paqueteCorreo: function (ticketId, op) {
+    op = op || {};
+    const d = this.datos(ticketId, op.copia, op.version);
+    d.cambios = op.cambios || null;
+    const inline = {}, imagenes = {};
     const validas = [];
     let usado = 0;
     d.evidencias.forEach((e) => {
-      try { const b = Archivos.blob(e.archivo_id); inline['ev' + validas.length] = b; validas.push(e); usado += b.getBytes().length; }
+      try { const b = Archivos.blob(e.archivo_id); inline['ev' + validas.length] = b; imagenes['ev' + validas.length] = e.archivo_id; validas.push(e); usado += b.getBytes().length; }
       catch (err) { console.warn('Evidencia no disponible: ' + e.archivo_id); }
     });
     d.evidencias = validas;
-    const pdf = this.pdfBlob(ticketId);
+    const pdf = this.pdfBlob(ticketId, op.copia, op.version);
     usado += pdf.getBytes().length;
     const limite = CONFIG.EVIDENCIAS.CORREO_MAX_MB * 1048576;
     const adjuntos = [pdf];
     d.anexos = d.anexos.slice().sort((a, b) => (Number(a.tamano) || 0) - (Number(b.tamano) || 0)).map((a) => {
       const tam = Number(a.tamano) || 0;
+      if (op.anexos && !op.anexos[a.id]) return Object.assign({}, a, { modo: 'previo' });
       if (usado + tam <= limite) {
         try { adjuntos.push(Archivos.blob(a.archivo_id).setName(a.nombre)); usado += tam; return Object.assign({}, a, { modo: 'adjunto' }); }
         catch (err) { console.warn('Anexo no disponible: ' + a.archivo_id); }
       }
+      if (op.anexos) return Object.assign({}, a, { modo: 'pedir' });
       try {
         const url = a.enlace || Archivos.compartir(a.archivo_id);
         if (!a.enlace) DB.table('evidencias').update(a.id, { enlace: url });
         return Object.assign({}, a, { modo: 'enlace', enlace: url });
       } catch (err) { return Object.assign({}, a, { modo: 'no_disponible' }); }
     });
-    return { html: Plantillas.correo(d), inlineImages: inline, adjuntos: adjuntos, datos: d };
+    d.diseno = DisenoReporteService.paraPlantilla();
+    Object.keys(d.diseno.logos).forEach((lado) => {
+      try { inline[d.diseno.logos[lado].cid] = Archivos.blob(d.diseno.logos[lado].id); imagenes[d.diseno.logos[lado].cid] = d.diseno.logos[lado].id; } catch (e) { delete d.diseno.logos[lado]; }
+    });
+    return { html: Plantillas.correo(d), inlineImages: inline, adjuntos: adjuntos, datos: d, pdf: pdf, imagenes: imagenes };
+  },
+
+  /**
+   * Vista previa en la web (HTML de la misma plantilla que se convierte a PDF, o del correo con sus imágenes).
+   * ticketId vacío: el ticket más reciente que puede ver el usuario. borrador: colores sin guardar (solo Admin).
+   */
+  vista: function (usuario, ticketId, tipo, borrador) {
+    let t = ticketId ? DB.table('tickets').find(ticketId) : null;
+    if (!ticketId) {
+      t = DB.table('tickets').where((x) => puedeVer_(usuario, x))
+        .sort((a, b) => new Date(b.creado_en) - new Date(a.creado_en))[0] || null;
+      if (!t) return { html: '<div style="font-family:Arial;padding:24px;color:#555">Aún no hay tickets para mostrar la vista previa.</div>', ticket: null };
+    }
+    TicketVersionService.exigirLectura_(t, usuario);
+    if (ticketId) DistribucionService.marcarVisto(usuario, t);
+    const d = this.datos(t.id);
+    d.evidencias = d.evidencias.slice(0, 6);   // la vista previa no necesita todas
+    this.conImagenes_(d);
+    d.diseno = DisenoReporteService.paraPlantilla(PerfilService.esAdmin(usuario) ? borrador : null);
+    let html;
+    if (tipo === 'correo') {
+      html = Plantillas.correo(d, 'pdf');   // logos como data URI
+      d.evidencias.forEach((e, i) => { html = html.split('cid:ev' + i + '"').join(e.src + '"'); });
+    } else html = Plantillas.reporte(d);
+    return { html: html, ticket: { id: t.id, folio: t.folio } };
   },
 
   /** Lista de tickets para la pestaña Reportes. */
@@ -88,18 +140,22 @@ const ReporteService = {
     const nombres = {};
     DB.table('usuarios').all().forEach((u) => { nombres[u.usuario] = u.nombre; });
     const nEvid = {};
-    DB.table('evidencias').all().forEach((e) => { if (e.ticket_id) nEvid[e.ticket_id] = (nEvid[e.ticket_id] || 0) + 1; });
+    DB.table('evidencias').all().forEach((e) => { if (e.ticket_id && e.retirada !== true && !e.borrador_de && e.estado !== 'subiendo') nEvid[e.ticket_id] = (nEvid[e.ticket_id] || 0) + 1; });
     return DB.table('tickets').where((t) => {
       const f = new Date(t.creado_en).getTime();
       if (f < d || f > h) return false;
-      if (!puedeVer_(usuario, t)) return false;
-      if (estacionId && esSupervision_(usuario) && String(t.estacion_id) !== String(estacionId)) return false;
+      // También sus propios tickets, aunque hoy trabaje en otra estación (para poder corregirlos)
+      const propio = t.monitorista === usuario.login && !soloPorEtiquetas_(usuario) && bandejasDeUsuario_(usuario).indexOf(bandejaDe_(t)) !== -1;
+      if (!propio && !puedeVer_(usuario, t)) return false;
+      if (estacionId && puede_(usuario, 'supervisar') && String(t.estacion_id) !== String(estacionId)) return false;
       if (q && [t.folio, t.unidad_id, t.operador, t.categoria, t.tipo_evento, t.monitorista, t.cliente, t.ruta].join(' ').toLowerCase().indexOf(q) === -1) return false;
       return true;
     }).map((t) => ({
       id: t.id, folio: t.folio, creado_en: t.creado_en, unidad_id: t.unidad_id, operador: t.operador, categoria: t.categoria,
       tipo_evento: t.tipo_evento, monitorista: nombres[t.monitorista] || t.monitorista, estacion_id: t.estacion_id,
       estatus: t.estatus, escalado_en: t.escalado_en, cliente: t.cliente, bandeja: bandejaDe_(t),
+      alarma_id: t.alarma_id, version: Number(t.version || 0), pendiente: t.pendiente || '', enviado: !!t.enviado_en,
+      solo: TicketService.modo_(t) === 'ticket', falta_correo: TicketService.faltaCorreo_(t),
       evidencias: nEvid[t.id] || 0, direccion: t.direccion || '', lugar: t.lugar || '',
     })).sort((a, b) => new Date(b.creado_en) - new Date(a.creado_en)).slice(0, 500);
   },
@@ -137,7 +193,7 @@ const ReporteService = {
       const f = new Date(t.creado_en).getTime();
       if (f < d || f > h || bandejaDe_(t) === 'seguridad_vial') return false;
       if (!puedeVer_(usuario, t)) return false;
-      return !(estacionId && esSupervision_(usuario) && String(t.estacion_id) !== String(estacionId));
+      return !(estacionId && puede_(usuario, 'supervisar') && String(t.estacion_id) !== String(estacionId));
     }).sort((a, b) => new Date(a.fecha_ocurrencia || a.creado_en) - new Date(b.fecha_ocurrencia || b.creado_en));
     const filas = tickets.map((t) => {
       const cuando = new Date(t.fecha_ocurrencia || t.creado_en);
@@ -190,7 +246,8 @@ const ReporteService = {
     let n = 0;
     pendientes.forEach((t) => {
       const a = t.alarma_id ? DB.table('alarmas').find(t.alarma_id) : null;
-      const deSamsara = a && String(a.origen || '').indexOf('samsara') === 0 ? String(a.direccion || '').trim() : '';
+      // La dirección de Samsara solo sirve si el ticket conserva las coordenadas de la alarma (pudieron corregirse)
+      const deSamsara = a && String(a.origen || '').indexOf('samsara') === 0 && Number(a.lat) === Number(t.lat) && Number(a.lng) === Number(t.lng) ? String(a.direccion || '').trim() : '';
       if (deSamsara) { cambios[t.id] = { direccion: deSamsara, direccion_fuente: 'samsara', direccion_en: new Date() }; n++; return; }
       try {
         const r = Geocoder.direccion(Number(t.lat), Number(t.lng));

@@ -29,6 +29,31 @@ function bitacora_(alarmaId, ticketId, usuario, accion, nota) {
   });
 }
 
+/**
+ * Coordenadas como las copia el usuario: "(20.953337, -89.702245)", con o sin paréntesis. Vacío = sin coordenadas.
+ * Devuelve { lat, lng } con 6 decimales. La operación es en México: avisa si están al revés o si falta el signo menos.
+ */
+function coordenadas_(valor) {
+  const s = String(valor === null || valor === undefined ? '' : valor).replace(/[\u2212\u2013]/g, '-').trim();
+  if (!s) return { lat: '', lng: '' };
+  const m = /^[(\[]?\s*([+-]?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*([+-]?\d{1,3}(?:\.\d+)?)\s*[)\]]?$/.exec(s);
+  if (!m) throw new Error('Coordenadas: escríbelas así: (20.953337, -89.702245).');
+  const r = (x) => Math.round(Number(x) * 1e6) / 1e6, lat = r(m[1]), lng = r(m[2]);
+  const enMexico = (a, b) => a >= 14 && a <= 33.5 && b >= -119 && b <= -86;
+  if (enMexico(lng, lat)) throw new Error('Las coordenadas están al revés. Prueba con (' + lng + ', ' + lat + ').');
+  if (enMexico(lat, -lng)) throw new Error('A la longitud le falta el signo menos. Prueba con (' + lat + ', ' + -lng + ').');
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) throw new Error('Las coordenadas no son válidas. Revísalas.');
+  return { lat: lat, lng: lng };
+}
+/** Las que escribió el usuario. Si no las cambió, se conservan las de la alarma, con todos sus decimales. */
+function coordenadasDe_(valor, alarma) {
+  const deAlarma = { lat: alarma.lat, lng: alarma.lng };
+  if (valor === undefined) return deAlarma;
+  const c = coordenadas_(valor);
+  const igual = (x, y) => x !== '' && y !== '' && y !== null && y !== undefined && Math.abs(Number(x) - Number(y)) < 1e-6;
+  return igual(c.lat, alarma.lat) && igual(c.lng, alarma.lng) ? deAlarma : c;
+}
+
 /** Número de semana ISO-8601 (lunes a domingo), como en la plantilla "Semana No.". */
 function semanaIso_(fecha) {
   const d = new Date(Date.UTC(fecha.getFullYear(), fecha.getMonth(), fecha.getDate()));
@@ -56,14 +81,25 @@ function minutosEntre_(a, b) {
   return (new Date(b).getTime() - new Date(a).getTime()) / 60000;
 }
 
-function esSupervision_(usuario) {
-  return CONFIG.ROLES_SUPERVISION.indexOf(usuario.rol) !== -1;
+/** ¿Su perfil le permite hacer esto? Admin siempre puede. Ver PerfilService.PERMISOS. */
+function puede_(usuario, permiso) {
+  return PerfilService.puede(usuario, permiso);
 }
 
-/** Un monitorista ve su estación y las alarmas sin estación asignada; supervisión ve todo. */
+/** Departamentos (y roles de área anteriores): lo que ven depende de su departamento y circuitos, o de sus etiquetas en el modelo anterior (DistribucionService.puedeVer). */
+function soloPorEtiquetas_(usuario) {
+  return CONFIG.ROLES_PERSONAL.indexOf(usuario.rol) === -1;
+}
+
+/** Registro anterior de "solo correo": ya es un contacto de alerta. Se conserva, pero no es un usuario del sistema. */
+function esSoloContacto_(u) {
+  return u.acceso === false && String(u.usuario || '').indexOf('correo-') === 0;
+}
+
+/** Con turno (alcance "estacion"): ve su estación y las alarmas sin estación asignada. Los demás ven todas las estaciones de sus áreas. */
+function conTurno_(usuario) { return PerfilService.alcance(usuario) === 'estacion'; }
 function puedeVerEstacion_(usuario, estacionId) {
-  if (esSupervision_(usuario)) return true;
-  if (CONFIG.ROLES_CON_TURNO.indexOf(usuario.rol) === -1) return true;  // áreas (Mantenimiento, Jurídico…) ven todo
+  if (!conTurno_(usuario)) return true;
   return !estacionId || estacionesDelGrupo_(usuario.estacion_id).indexOf(String(estacionId)) !== -1;
 }
 
@@ -96,26 +132,24 @@ function bandejaDe_(x) {
 }
 
 /**
- * Áreas que ve un usuario: Monitorista = Monitoreo; Seguridad Vial = Seguridad Vial;
- * Supervisor = la de su campo `area` (jefe de esa área) o todas; Admin y demás roles = todas.
+ * Áreas que ve un usuario: las de su perfil. Sin perfil, ninguna.
+ * Departamentos: Monitoreo y, si el Admin lo permitió a ese usuario (o por su etiqueta, en el modelo anterior), Seguridad Vial.
  */
 function bandejasDeUsuario_(u) {
-  const todas = Object.keys(CONFIG.BANDEJAS);
-  if (u.rol === 'Monitorista') return ['monitoreo'];
-  if (u.rol === 'Seguridad Vial') return ['seguridad_vial'];
-  if (u.rol === 'Supervisor' && u.area && todas.indexOf(u.area) !== -1) return [u.area];
-  return todas;
+  if (!soloPorEtiquetas_(u)) return PerfilService.areas(u);
+  return DistribucionService.tieneEspecial(u.id, 'seguridad_vial') ? Object.keys(CONFIG.BANDEJAS) : ['monitoreo'];
 }
 
 /** ¿El usuario puede ver/atender esta alarma o ticket? Seguridad Vial no depende de la estación (toda la flota). */
 function puedeVer_(usuario, item) {
   const b = bandejaDe_(item);
   if (bandejasDeUsuario_(usuario).indexOf(b) === -1) return false;
+  if (soloPorEtiquetas_(usuario)) return DistribucionService.puedeVer(usuario, item);
   if (b === 'seguridad_vial') return true;
   // Alerta que ven varias estaciones: la ve cualquiera de ellas hasta que alguien la toma
   const lista = estacionesDe_(item);
   if (lista.length && !item.estacion_id) {
-    if (esSupervision_(usuario) || CONFIG.ROLES_CON_TURNO.indexOf(usuario.rol) === -1) return true;
+    if (!conTurno_(usuario)) return true;
     return estacionesDelGrupo_(usuario.estacion_id).some((e) => lista.indexOf(e) !== -1);
   }
   return puedeVerEstacion_(usuario, item.estacion_id);

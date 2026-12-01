@@ -52,7 +52,7 @@ const CatalogoSamsaraService = {
     repoEst.updateMany(patchesEst);
 
     // ---- Unidades: vehículo -> estación ----
-    const asignacion = {};   // assetId -> { nombre, estacion_id, tag }
+    const asignacion = {};   // assetId -> { nombre, estacion_id (la primera), estaciones: [ids], tags: [nombres] }
     // Remolques, dollys y mamparas también llevan etiqueta de estación, pero no son unidades (no generan alarmas
     // de cámara): se excluyen usando lo que la sincronización de catálogos ya identificó como tales.
     const noUnidad = {};
@@ -68,11 +68,12 @@ const CatalogoSamsaraService = {
     hijas.forEach((tag) => {
       (tag.vehicles || []).concat(tag.assets || []).forEach((v) => {
         if (!v || !v.id || !esUnidad(v)) return;
-        if (asignacion[v.id] && asignacion[v.id].estacion_id !== porTag[tag.id]) {
-          resumen.conflictos.push((v.name || v.id) + ' está en "' + asignacion[v.id].tag + '" y en "' + tag.name + '" (se queda en la primera)');
+        const a = asignacion[v.id];
+        if (a) {   // unidad en varias estaciones: sus alarmas las ven todas (se queda con quien la tome)
+          if (a.estaciones.indexOf(porTag[tag.id]) === -1) { a.estaciones.push(porTag[tag.id]); a.tags.push(tag.name); }
           return;
         }
-        asignacion[v.id] = { nombre: v.name || String(v.id), estacion_id: porTag[tag.id], tag: tag.name };
+        asignacion[v.id] = { nombre: v.name || String(v.id), estacion_id: porTag[tag.id], estaciones: [porTag[tag.id]], tags: [tag.name] };
       });
     });
 
@@ -80,30 +81,44 @@ const CatalogoSamsaraService = {
     const unidades = repoUni.all();
     const patchesUni = {};
     const nuevas = [];
-    const cambios = {};      // assetId -> nueva estación (para reubicar alarmas)
+    const cambios = {};      // assetId -> { estacion_id, estaciones } (para reubicar alarmas)
+    const varias = [];       // unidades en 2+ estaciones (se muestran en Configuración)
     Object.keys(asignacion).forEach((assetId) => {
       const a = asignacion[assetId];
+      const lista = a.estaciones.join(';');
+      if (a.estaciones.length > 1) {
+        varias.push({ unidad: a.nombre, estaciones: a.tags });
+        resumen.conflictos.push(a.nombre + ' está en ' + a.tags.map((t) => '"' + t + '"').join(' y ') + ' (sus alarmas las ven todas)');
+      }
       const u = unidades.find((x) => String(x.samsara_asset_id) === String(assetId)) ||
                 unidades.find((x) => !x.samsara_asset_id && this.normalizar_(x.economico) === this.normalizar_(a.nombre));
       if (u) {
-        if (u.estacion_id !== a.estacion_id || u.economico !== a.nombre) { resumen.unidades_actualizadas++; cambios[assetId] = a.estacion_id; }
-        patchesUni[u.id] = { economico: a.nombre, samsara_asset_id: assetId, estacion_id: a.estacion_id, activo: true, origen: 'samsara', sincronizado_en: ahora };
+        if (u.estacion_id !== a.estacion_id || String(u.estaciones_ids || '') !== lista || u.economico !== a.nombre) {
+          resumen.unidades_actualizadas++; cambios[assetId] = { estacion_id: a.estacion_id, estaciones: a.estaciones };
+        }
+        patchesUni[u.id] = { economico: a.nombre, samsara_asset_id: assetId, estacion_id: a.estacion_id, estaciones_ids: lista, activo: true, origen: 'samsara', sincronizado_en: ahora };
       } else {
-        nuevas.push({ economico: a.nombre, samsara_asset_id: assetId, estacion_id: a.estacion_id, activo: true, origen: 'samsara', sincronizado_en: ahora });
-        cambios[assetId] = a.estacion_id;
+        nuevas.push({ economico: a.nombre, samsara_asset_id: assetId, estacion_id: a.estacion_id, estaciones_ids: lista, activo: true, origen: 'samsara', sincronizado_en: ahora });
+        cambios[assetId] = { estacion_id: a.estacion_id, estaciones: a.estaciones };
       }
     });
+    Parametros.set('unidades_varias_estaciones', JSON.stringify(varias.sort((x, y) => String(x.unidad).localeCompare(String(y.unidad)))).slice(0, 45000));
     // Unidades de Samsara que ya no tienen etiqueta de estación
-    unidades.filter((u) => u.origen === 'samsara' && u.samsara_asset_id && !asignacion[u.samsara_asset_id] && u.estacion_id)
-      .forEach((u) => { patchesUni[u.id] = { estacion_id: '', sincronizado_en: ahora }; cambios[u.samsara_asset_id] = ''; resumen.unidades_sin_estacion++; });
+    unidades.filter((u) => u.origen === 'samsara' && u.samsara_asset_id && !asignacion[u.samsara_asset_id] && (u.estacion_id || u.estaciones_ids))
+      .forEach((u) => { patchesUni[u.id] = { estacion_id: '', estaciones_ids: '', sincronizado_en: ahora }; cambios[u.samsara_asset_id] = { estacion_id: '', estaciones: [] }; resumen.unidades_sin_estacion++; });
     repoUni.updateMany(patchesUni);
     repoUni.insertMany(nuevas);
     resumen.unidades_nuevas = nuevas.length;
 
     // ---- Alarmas nuevas de unidades que cambiaron de estación ----
     const patchesAl = {};
-    DB.table('alarmas').where((x) => x.estatus === 'nueva' && x.samsara_asset_id && cambios.hasOwnProperty(String(x.samsara_asset_id)))
-      .forEach((x) => { if (String(x.estacion_id || '') !== String(cambios[x.samsara_asset_id] || '')) patchesAl[x.id] = { estacion_id: cambios[x.samsara_asset_id] }; });
+    // Solo las que siguen "según la unidad" (sin estaciones fijas de su alerta ni varias estaciones ya asignadas)
+    DB.table('alarmas').where((x) => x.estatus === 'nueva' && x.samsara_asset_id && cambios.hasOwnProperty(String(x.samsara_asset_id)) && !x.estaciones)
+      .forEach((x) => {
+        const c = cambios[x.samsara_asset_id];
+        if (c.estaciones.length > 1) patchesAl[x.id] = { estacion_id: '', estaciones: c.estaciones.join(';') };
+        else if (String(x.estacion_id || '') !== String(c.estacion_id || '')) patchesAl[x.id] = { estacion_id: c.estacion_id };
+      });
     resumen.alarmas_reubicadas = DB.table('alarmas').updateMany(patchesAl);
 
     resumen.estaciones = hijas.map((t) => t.name + ' (' + ((t.vehicles || []).length + (t.assets || []).length) + ' unidades)');

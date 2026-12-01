@@ -1,6 +1,6 @@
 /**
  * Administración de catálogos (paso 4 de docs/plan-catalogos.md):
- *  - Catálogos simples (clientes, supervisores, conductores, remolques, dollys, rutas): alta, edición,
+ *  - Catálogos simples (clientes, operaciones, supervisores, conductores, remolques, dollys, rutas): alta, edición,
  *    baja, validación de "Por validar" y UNIR (corrige el nombre en los tickets que lo usaron).
  *  - Tipos de incidencia, circuitos, listas de distribución (+ matriz de cobertura) y etiquetas de Samsara.
  * Todo queda en la bitácora. Portable: solo usa DB, CatalogoService y CONFIG.
@@ -9,7 +9,7 @@ const CatalogoAdminService = {
   EMAIL_RE: /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/,
   /** Campos del ticket donde aparece cada catálogo (para Unir). */
   CAMPOS_TICKET: {
-    cliente: ['cliente', 'operacion'], supervisor: ['supervisor'], conductor: ['operador'],
+    cliente: ['cliente'], operacion: ['operacion'], supervisor: ['supervisor'], conductor: ['operador'],
     remolque: ['remolque1', 'remolque2'], dolly: ['dolly'], ruta: ['ruta'],
   },
   ESTATUS: ['Activo', 'Inactivo', 'Por validar'],
@@ -100,10 +100,10 @@ const CatalogoAdminService = {
 
   // ================= Tipos de incidencia =================
   listarTipos: function () {
-    return CatalogoService.tipos(false).map((t) => ({
+    return CatalogoService.tipos(false, 'todas').map((t) => ({
       id: t.id, nombre: t.nombre, clasificacion: t.clasificacion || 'Incidencia', severidad: t.severidad || 'media',
       sla_primer_estatus_min: t.sla_primer_estatus_min || '', sla_escalamiento_min: t.sla_escalamiento_min || '',
-      escalamiento_inmediato: t.escalamiento_inmediato === true, activo: t.activo !== false, orden: t.orden || '',
+      escalamiento_inmediato: t.escalamiento_inmediato === true, activo: t.activo !== false, orden: t.orden || '', etiqueta_id: t.etiqueta_id || '',
     }));
   },
   numeroOpc_: function (v, etiqueta, max) {
@@ -115,27 +115,42 @@ const CatalogoAdminService = {
   guardarTipo: function (datos, usuario) {
     const nombre = this.limpio_(datos.nombre).toUpperCase();
     if (!nombre || nombre.length > 80) throw new Error('Escribe el nombre del tipo (máx. 80 caracteres).');
-    if (['Incidencia', 'Ocurrencia'].indexOf(datos.clasificacion) === -1) throw new Error('Clasificación: Incidencia u Ocurrencia.');
+    const sv = CatalogoService.esSV_(datos);
+    if (!sv && ['Incidencia', 'Ocurrencia'].indexOf(datos.clasificacion) === -1) throw new Error('Clasificación: Incidencia, Ocurrencia o Seguridad Vial.');
     if (this.SEVERIDADES.indexOf(datos.severidad) === -1) throw new Error('Severidad inválida.');
     const repo = DB.table('tipos_incidencia');
     const todos = repo.all();
-    if (todos.some((t) => t.id !== datos.id && this.K_(t.nombre) === this.K_(nombre))) throw new Error('Ya existe ese tipo de incidencia.');
+    const previo = datos.id ? repo.find(datos.id) : null;
+    if (previo && CatalogoService.esSV_(previo) !== sv) throw new Error('Un tipo no puede cambiar entre Monitoreo y Seguridad Vial. Crea uno nuevo.');
+    if (todos.some((t) => t.id !== datos.id && CatalogoService.esSV_(t) === sv && this.K_(t.nombre) === this.K_(nombre))) throw new Error(sv ? 'Ya existe esa conducta.' : 'Ya existe ese tipo de incidencia.');
+    // Seguridad Vial no tiene SLA ni escalamiento, y no usa las etiquetas del modelo anterior
+    if (sv) datos = Object.assign({}, datos, { sla_primer_estatus_min: '', sla_escalamiento_min: '', escalamiento_inmediato: false, etiqueta_id: undefined });
     const campos = {
       nombre: nombre, clasificacion: datos.clasificacion, severidad: datos.severidad,
       sla_primer_estatus_min: this.numeroOpc_(datos.sla_primer_estatus_min, 'Primer estatus', 1440),
       sla_escalamiento_min: this.numeroOpc_(datos.sla_escalamiento_min, 'Escalamiento', 2880),
       escalamiento_inmediato: datos.escalamiento_inmediato === true, activo: datos.activo !== false, actualizado_en: new Date(),
     };
+    if (datos.etiqueta_id !== undefined) {
+      const etiquetas = DB.table('etiquetas_tipo').where((e) => e.activa !== false);
+      if (datos.etiqueta_id) {
+        if (!etiquetas.some((e) => e.id === datos.etiqueta_id)) throw new Error('Etiqueta no encontrada.');
+      } else if (etiquetas.length && (!previo || previo.etiqueta_id)) throw new Error('Elige la etiqueta del tipo: define quién lo recibe.');
+      if (!previo) campos.etiqueta_id = datos.etiqueta_id || '';
+    } else if (!sv && !previo && DistribucionService.modelo() === 'etiquetas') throw new Error('Elige la etiqueta del tipo: define quién lo recibe.');
     if (datos.id) {
-      const actual = repo.find(datos.id);
+      const actual = previo;
       if (!actual) throw new Error('Tipo no encontrado.');
       const r = repo.update(datos.id, campos);
       this.log_(usuario, 'tipo_incidencia', 'Cambio: ' + nombre + ' (' + campos.clasificacion + ', ' + campos.severidad + (campos.escalamiento_inmediato ? ', inmediato' : '') + (campos.activo ? '' : ', INACTIVO') + ')');
+      if (datos.etiqueta_id && String(actual.etiqueta_id || '') !== datos.etiqueta_id) DistribucionService.asignarTipo(r.id, datos.etiqueta_id, usuario);
+      DistribucionService.olvidar();
       return r;
     }
     campos.orden = todos.reduce((m, t) => Math.max(m, Number(t.orden || 0)), 0) + 1;
     const r = repo.insert(campos);
-    this.log_(usuario, 'tipo_incidencia', 'Alta: ' + nombre + ' (' + campos.clasificacion + '). Asígnalo a las listas en la matriz de cobertura.');
+    this.log_(usuario, 'tipo_incidencia', 'Alta: ' + nombre + ' (' + campos.clasificacion + ').' + (campos.etiqueta_id ? '' : ' Asígnalo a las listas en la matriz de cobertura.'));
+    DistribucionService.olvidar();
     return r;
   },
 
@@ -166,21 +181,27 @@ const CatalogoAdminService = {
     return lista.filter((e, i) => lista.indexOf(e) === i);
   },
   listarListas: function () {
-    CatalogoService.listaSeguridadVial();   // siempre visible para capturar sus correos
     const tipos = {};
-    CatalogoService.tipos(false).forEach((t) => { tipos[t.id] = t.nombre; });
+    CatalogoService.tipos(false, 'todas').forEach((t) => { tipos[t.id] = t.nombre; });
     const circs = {};
     CatalogoService.circuitos(false).forEach((c) => { circs[c.id] = c.nombre; });
-    return DB.table('listas_distribucion').all().map((l) => {
+    const X = DepartamentoService.leer_();
+    // Las listas generales anteriores (Respaldo y Seguridad Vial) solo se muestran si todavía se usan
+    const usada = (l) => (l.es_respaldo !== true && l.es_seguridad_vial !== true) || (DistribucionService.modelo() === 'listas' && CatalogoService.correos_(l).length > 0);
+    return DB.table('listas_distribucion').where(usada).map((l) => {
       const ids = CatalogoService.tipoIds_(l);
-      return {
+      return Object.assign(DepartamentoService.datosLista(X, l), {
         id: l.id, nombre: l.nombre, circuito_id: l.circuito_id || '', circuito: circs[l.circuito_id] || '', es_respaldo: l.es_respaldo === true,
         es_seguridad_vial: l.es_seguridad_vial === true,
         activa: l.activa !== false, tipo_ids: ids, tipos: ids.map((i) => tipos[i]).filter(Boolean), correos: CatalogoService.correos_(l),
-      };
+        vigentes: DistribucionService.vigentes(CatalogoService.correos_(l)).length,
+      });
     }).sort((a, b) => (b.es_respaldo ? 1 : 0) - (a.es_respaldo ? 1 : 0) || (b.es_seguridad_vial ? 1 : 0) - (a.es_seguridad_vial ? 1 : 0) || String(a.circuito).localeCompare(String(b.circuito)) || String(a.nombre).localeCompare(String(b.nombre)));
   },
-  /** datos = { id?, nombre, circuito_id, tipo_ids[], correos (texto), activa } */
+  /**
+   * datos = { id?, nombre, circuito_id, tipo_ids[], departamentos[], copia, correos (texto), activa, permitir }
+   * Si se agrega el correo de una baja y no viene permitir, no guarda y devuelve { de_baja: [correos] } para confirmarlo.
+   */
   guardarLista: function (datos, usuario) {
     const repo = DB.table('listas_distribucion');
     const actual = datos.id ? repo.find(datos.id) : null;
@@ -191,7 +212,11 @@ const CatalogoAdminService = {
     if (!nombre || nombre.length > 80) throw new Error('Escribe el nombre de la lista.');
     if (repo.all().some((l) => l.id !== datos.id && this.K_(l.nombre) === this.K_(nombre))) throw new Error('Ya existe una lista con ese nombre.');
     const correos = this.correos_(datos.correos);
-    if (!correos.length) throw new Error('La lista necesita al menos un correo.');
+    const conDeptos = DepartamentoService.activo();
+    if (conDeptos && (esRespaldo || esSV)) throw new Error('Esa lista ya no se usa.');
+    const previos = actual ? this.correos_(CatalogoService.correos_(actual).join(',')) : [];
+    const deBaja = conDeptos ? correos.filter((c) => previos.indexOf(c) === -1 && !DistribucionService.vigentes([c]).length) : [];
+    if (deBaja.length && datos.permitir !== true) return { de_baja: deBaja };
     let circuitoId = '', tipoIds = [];
     if (!esRespaldo && !esSV) {
       circuitoId = datos.circuito_id || '';
@@ -203,8 +228,10 @@ const CatalogoAdminService = {
     }
     const campos = { nombre: nombre, circuito_id: circuitoId, tipo_ids: tipoIds.join(';'), correos: correos.join(', '),
       activa: esRespaldo || esSV ? true : datos.activa !== false, es_respaldo: esRespaldo, es_seguridad_vial: esSV, actualizado_en: new Date() };
+    Object.assign(campos, esRespaldo || esSV ? { departamentos: '', copia: true } : DepartamentoService.validarLista(datos, actual, campos, correos));
+    deBaja.forEach((c) => DepartamentoService.permitir(c, usuario));
     const r = datos.id ? repo.update(datos.id, campos) : repo.insert(campos);
-    this.log_(usuario, 'lista', (datos.id ? 'Cambio: ' : 'Alta: ') + nombre + ' · ' + tipoIds.length + ' tipo(s) · ' + correos.length + ' correo(s)' + (campos.activa ? '' : ' · INACTIVA'));
+    this.log_(usuario, 'lista', (datos.id ? 'Cambio: ' : 'Alta: ') + nombre + ' · ' + tipoIds.length + ' tipo(s) · ' + CatalogoService.departamentos_(campos) + ' · ' + (campos.copia ? 'copia a ' + correos.length + ' correo(s)' : 'sin copia por correo') + (campos.activa ? '' : ' · INACTIVA'));
     return { lista: r, avisos: this.avisosDuplicados_(r) };
   },
   /** Tipos de la lista que otra lista activa del mismo circuito también tiene (se enviaría a ambas). */
@@ -220,12 +247,13 @@ const CatalogoAdminService = {
   },
   /**
    * Desde la matriz: en ese circuito, el tipo pasa a la lista `listaId` (y se quita de las demás listas
-   * del circuito). listaId vacío = quitarlo de todas (irá a la lista de respaldo).
+   * del circuito). listaId vacío = quitarlo de todas (queda como solo ticket).
    */
   asignarCobertura: function (circuitoId, tipoId, listaId, usuario) {
     const repo = DB.table('listas_distribucion');
     const listas = repo.where((l) => !l.es_respaldo && String(l.circuito_id) === String(circuitoId));
     if (listaId && !listas.some((l) => l.id === listaId)) throw new Error('La lista no pertenece a ese circuito.');
+    if (listaId && listas.some((l) => l.id === listaId && l.activa === false)) throw new Error('Esa lista está inactiva.');
     const tipo = DB.table('tipos_incidencia').find(tipoId);
     if (!tipo) throw new Error('Tipo no encontrado.');
     const patches = {};
@@ -238,7 +266,7 @@ const CatalogoAdminService = {
     repo.updateMany(patches);
     const destino = listas.find((l) => l.id === listaId);
     const circ = DB.table('circuitos').find(circuitoId);
-    this.log_(usuario, 'lista', 'Cobertura ' + (circ ? circ.nombre : '') + ' · ' + tipo.nombre + ' → ' + (destino ? destino.nombre : 'lista de respaldo'));
+    this.log_(usuario, 'lista', 'Cobertura ' + (circ ? circ.nombre : '') + ' · ' + tipo.nombre + ' → ' + (destino ? destino.nombre : 'sin lista (solo ticket)'));
     return true;
   },
 

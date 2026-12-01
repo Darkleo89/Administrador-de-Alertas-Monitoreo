@@ -8,6 +8,8 @@
  *                       configuracion_id = 'label:<Etiqueta de Samsara>'.
  *
  * destino (a quién le llega): monitoreo | seguridad_vial | ambos | ninguno. También: severidad y tipo sugerido.
+ * archivada = true: quitada de la lista (no se borra: las alarmas pasadas conservan su nombre). Si Samsara la vuelve a
+ *   entregar, regresa sola con su configuración.
  * manual = true: agregada por enlace. Samsara NO lista por API las alertas con algún disparador no compatible
  *   (p. ej. 1031 "Asset stops moving" de las paradas), pero sí entrega sus incidentes si se piden por id.
  * estaciones (solo alertas configuradas que llegan a Monitoreo): qué estaciones la ven, sin importar la etiqueta de la
@@ -97,7 +99,7 @@ const AlertasSamsaraService = {
   },
   /** ¿Alguna alerta o evento llega a esta área? (Seguridad Vial obliga a leer toda la flota). */
   hayDestino: function (bandeja) {
-    return DB.table('alertas_samsara').all().some((a) => a.en_samsara !== false && a.habilitada_samsara !== false &&
+    return DB.table('alertas_samsara').all().some((a) => a.archivada !== true && a.en_samsara !== false && a.habilitada_samsara !== false &&
       this.bandejasDe(this.destinoDe(a)).indexOf(bandeja) !== -1);
   },
 
@@ -141,8 +143,9 @@ const AlertasSamsaraService = {
           tipo_id: CatalogoService.tipoSugerido({ tipo_evento: nombre }, tipos) || '',
           habilitada_samsara: habilitada, en_samsara: true, creado_en: ahora, actualizado_en: ahora,
         });
-      } else if (a.nombre !== nombre || (a.habilitada_samsara !== false) !== habilitada || a.en_samsara === false || !a.origen) {
-        cambios[a.id] = { origen: 'alerta', nombre: nombre, habilitada_samsara: habilitada, en_samsara: true, actualizado_en: ahora };
+      } else if (a.nombre !== nombre || (a.habilitada_samsara !== false) !== habilitada || a.en_samsara === false || !a.origen || a.archivada === true) {
+        cambios[a.id] = { origen: 'alerta', nombre: nombre, habilitada_samsara: habilitada, en_samsara: true, archivada: false, actualizado_en: ahora };
+        if (a.archivada === true) nombresNuevas.push(nombre + ' (regresó)');
       }
     });
     let retiradas = 0;
@@ -178,14 +181,10 @@ const AlertasSamsaraService = {
     if (!nombre) throw new Error('Escribe el nombre de la alerta (como aparece en Samsara).');
     const repo = DB.table('alertas_samsara');
     const ya = repo.where((a) => String(a.configuracion_id) === id)[0];
+    // Si ya estaba pero "ya no existe" o se quitó, se conserva su configuración y se vuelve a leer por enlace.
+    if (ya && !this.esSeguridad_(ya) && (ya.en_samsara === false || ya.archivada === true)) return this.leerPorEnlace(ya.id, usuario, nombre);
     if (ya) throw new Error('Esa alerta ya está en la lista: ' + ya.nombre + '.');
-    let incidentes = 0;
-    try {
-      const r = SamsaraClient.alertIncidentsStream({ configurationIds: [id], startTime: new Date(Date.now() - 7 * 864e5).toISOString() });
-      incidentes = (r.data || []).length;
-    } catch (e) {
-      throw new Error('Samsara no entregó incidentes de esa alerta (' + e.message + '). Revisa el enlace.');
-    }
+    const incidentes = this.incidentes7d_(id);
     const ahora = new Date();
     const tipos = CatalogoService.tipos(true);
     const fila = repo.insert({
@@ -195,6 +194,43 @@ const AlertasSamsaraService = {
     });
     bitacora_('', '', usuario.login, 'alerta_samsara', 'Agregada por enlace: ' + nombre + ' (' + id + '), ' + incidentes + ' incidentes en 7 días.');
     return { alerta: fila, incidentes_7d: incidentes };
+  },
+
+  /** Cuántos incidentes de 7 días entrega Samsara para ese id (comprueba que se pueda leer por enlace). */
+  incidentes7d_: function (id) {
+    try {
+      const r = SamsaraClient.alertIncidentsStream({ configurationIds: [id], startTime: new Date(Date.now() - 7 * 864e5).toISOString() });
+      return (r.data || []).length;
+    } catch (e) {
+      throw new Error('Samsara no entregó incidentes de esa alerta (' + e.message + '). Revisa el enlace.');
+    }
+  },
+
+  /**
+   * "Sigue en Samsara: leer por enlace": la alerta ya no sale en la lista de la API (p. ej. le agregaron un disparador
+   * no compatible), pero sigue sonando. Se convierte en "por enlace" conservando destino, estaciones, severidad y tipo.
+   */
+  leerPorEnlace: function (alertaId, usuario, nombre) {
+    const repo = DB.table('alertas_samsara');
+    const a = repo.find(alertaId);
+    if (!a || this.esSeguridad_(a)) throw new Error('Alerta no encontrada.');
+    const incidentes = this.incidentes7d_(String(a.configuracion_id));
+    const cambios = { manual: true, en_samsara: true, archivada: false, habilitada_samsara: true, actualizado_en: new Date() };
+    if (nombre) cambios.nombre = nombre;
+    const fila = repo.update(a.id, cambios);
+    bitacora_('', '', usuario.login, 'alerta_samsara', 'Se lee por enlace: ' + fila.nombre + ' (' + a.configuracion_id + '), ' + incidentes + ' incidentes en 7 días.');
+    return { alerta: fila, incidentes_7d: incidentes, convertida: true };
+  },
+
+  /** Quita de la lista una alerta que ya no existe en Samsara o una agregada por enlace. No se borra. */
+  quitar: function (alertaId, usuario) {
+    const repo = DB.table('alertas_samsara');
+    const a = repo.find(alertaId);
+    if (!a || this.esSeguridad_(a)) throw new Error('Alerta no encontrada.');
+    if (a.en_samsara !== false && a.manual !== true) throw new Error('Esta alerta sigue en Samsara; para dejar de recibirla, cámbiala a "Nadie".');
+    repo.update(a.id, { archivada: true, actualizado_en: new Date() });
+    bitacora_('', '', usuario.login, 'alerta_samsara', 'Quitada de la lista: ' + a.nombre + (a.manual === true ? ' (por enlace)' : ' (ya no existía en Samsara)'));
+    return true;
   },
 
   /** Lo que entregó Samsara en la última lectura: [{ id, nombre, habilitada, disparador }]. */
@@ -232,10 +268,15 @@ const AlertasSamsaraService = {
   /** { configuracion_id: fila } de las alertas configuradas que le llegan a alguien (existen y están habilitadas). */
   vigiladas: function () {
     const out = {};
-    DB.table('alertas_samsara').where((a) => !this.esSeguridad_(a) && this.destinoDe(a) !== 'ninguno' &&
+    DB.table('alertas_samsara').where((a) => !this.esSeguridad_(a) && this.destinoDe(a) !== 'ninguno' && a.archivada !== true &&
       a.en_samsara !== false && a.habilitada_samsara !== false)
       .forEach((a) => { out[String(a.configuracion_id)] = a; });
     return out;
+  },
+
+  /** Ids de todas las alertas configuradas que existen en Samsara, se vigilen o no. */
+  idsConocidos: function () {
+    return DB.table('alertas_samsara').where((a) => !this.esSeguridad_(a) && a.en_samsara !== false).map((a) => String(a.configuracion_id));
   },
 
   /** { 'MobileUsage': fila } de TODAS las etiquetas de cámara. */
@@ -260,7 +301,7 @@ const AlertasSamsaraService = {
     const orden = { monitoreo: 0, ambos: 1, seguridad_vial: 2, ninguno: 3 };
     const nombresEst = {};
     DB.table('estaciones').all().forEach((e) => { nombresEst[e.id] = e.nombre; });
-    return DB.table('alertas_samsara').all().map((a) => {
+    return DB.table('alertas_samsara').where((a) => a.archivada !== true).map((a) => {
       const destino = this.destinoDe(a);
       const est = this.esSeguridad_(a) ? [] : this.estacionesDe(a);
       return {
@@ -281,7 +322,7 @@ const AlertasSamsaraService = {
     const severidad = String(datos.severidad || '');
     if (this.SEVERIDADES.indexOf(severidad) === -1) throw new Error('Severidad inválida.');
     const tipoId = datos.tipo_id || '';
-    if (tipoId && !DB.table('tipos_incidencia').find(tipoId)) throw new Error('Tipo de incidencia no encontrado.');
+    if (tipoId && !CatalogoService.tipos(false).some((t) => t.id === tipoId)) throw new Error('Tipo de incidencia no encontrado.');
     // Compatibilidad: quien mande solo vigilar (sí/no) lo manda a Monitoreo.
     const destino = datos.destino !== undefined ? String(datos.destino) : (datos.vigilar === true ? 'monitoreo' : 'ninguno');
     if (this.DESTINOS.indexOf(destino) === -1) throw new Error('Elige a quién le llega.');

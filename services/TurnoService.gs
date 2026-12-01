@@ -1,8 +1,74 @@
 /**
- * Turnos de 8 h (24/7): inicio de turno con elección de estación, entrega con nota de relevo.
+ * Turnos 24/7. Los monitoristas rotan: al iniciar eligen su HORARIO del día (3 de 8 h o 2 de 12 h) y su estación.
+ * El retardo y el cierre automático se miden contra el horario elegido.
  * Al entregar, las alarmas "en_atencion" del monitorista regresan a la cola de su estación.
+ * turnoDeHora() sigue siendo el turno de 8 h "de reloj" (hora del ticket, filtros por hora).
  */
 const TurnoService = {
+  /** Horarios que puede elegir el monitorista: [{ id, nombre, inicio (hora 0–23), horas }]. */
+  horariosDef: function () {
+    const ocho = CONFIG.TURNOS.map((t) => ({ id: t.id, nombre: t.nombre, inicio: t.inicio, horas: ((t.fin - t.inicio + 24) % 24) || 24 }));
+    const d = CONFIG.TURNOS_12H;
+    return ocho.concat([
+      { id: 'diurno12', nombre: 'Diurno 12 h', inicio: Number(d.DIURNO), horas: 12 },
+      { id: 'nocturno12', nombre: 'Nocturno 12 h', inicio: Number(d.NOCTURNO), horas: 12 },
+    ]);
+  },
+  nombreHorario: function (id) {
+    const h = this.horariosDef().find((x) => x.id === id);
+    return h ? h.nombre : (id || '');
+  },
+  /** ¿La hora de `fecha` cae dentro del horario `id`? (filtros de Desempeño) */
+  enHorario: function (fecha, id) {
+    const h = this.horariosDef().find((x) => x.id === id);
+    if (!h) return true;
+    const hr = new Date(fecha).getHours();
+    return ((hr - h.inicio + 24) % 24) < h.horas;
+  },
+  /** La ocurrencia de un horario que ya empezó (o empieza dentro de la entrada anticipada) y no ha terminado: { inicio, fin } | null. */
+  ocurrencia_: function (h, ahora) {
+    const anticipada = CONFIG.TURNO_ENTRADA_ANTICIPADA_MIN * 60000;
+    for (let delta = -1; delta <= 1; delta++) {
+      const ini = new Date(ahora); ini.setHours(h.inicio, 0, 0, 0); ini.setDate(ini.getDate() + delta);
+      const fin = new Date(ini.getTime() + h.horas * 3600000);
+      if (ahora.getTime() >= ini.getTime() - anticipada && ahora.getTime() < fin.getTime() - 30 * 60000) return { inicio: ini, fin: fin };
+    }
+    return null;
+  },
+  /** Próximo inicio de un horario (para mostrar "Empieza a las …"). */
+  proximoInicio_: function (h, ahora) {
+    const ini = new Date(ahora); ini.setHours(h.inicio, 0, 0, 0);
+    if (ini.getTime() <= ahora.getTime()) ini.setDate(ini.getDate() + 1);
+    return ini;
+  },
+  /**
+   * Horarios para la pantalla de inicio de turno: [{ id, nombre, horas, inicio, fin, disponible, sugerido }].
+   * Sugerido: el último horario que usó (si está disponible) o el turno de 8 h que corresponde a la hora.
+   */
+  horarios: function (ahora, preferido) {
+    ahora = ahora || new Date();
+    const lista = this.horariosDef().map((h) => {
+      const o = this.ocurrencia_(h, ahora);
+      const ini = o ? o.inicio : this.proximoInicio_(h, ahora);
+      return { id: h.id, nombre: h.nombre, horas: h.horas, inicio: ini, fin: new Date(ini.getTime() + h.horas * 3600000), disponible: !!o, sugerido: false };
+    });
+    let sug = lista.find((x) => x.id === preferido && x.disponible);
+    if (!sug) {
+      let prog = this.turnoDeHora(ahora);
+      const siguiente = this.turnoDeHora(new Date(ahora.getTime() + 30 * 60000));
+      if (siguiente.id !== prog.id) prog = siguiente;
+      sug = lista.find((x) => x.id === prog.id && x.disponible) || lista.find((x) => x.disponible);
+    }
+    if (sug) sug.sugerido = true;
+    return lista;
+  },
+  /** Último horario que eligió el usuario (para sugerirlo). */
+  ultimoHorario: function (usuarioId) {
+    const t = DB.table('turnos').where((x) => x.usuario_id === usuarioId && x.inicio_en)
+      .sort((a, b) => new Date(b.inicio_en) - new Date(a.inicio_en))[0];
+    return t ? t.turno : '';
+  },
+
   /** Turno programado que corresponde a una fecha/hora: { id, nombre, inicio: Date, fin: Date }. */
   turnoDeHora: function (fecha) {
     const d = new Date(fecha || new Date());
@@ -18,22 +84,24 @@ const TurnoService = {
     return DB.table('turnos').where((t) => t.usuario_id === usuarioId && t.estatus === 'activo')[0] || null;
   },
 
-  iniciar: function (usuario, estacionId) {
+  /** horarioId: el horario que elige el monitorista (sin él, se usa el sugerido). */
+  iniciar: function (usuario, estacionId, horarioId) {
     if (!estacionId) throw new Error('Selecciona la estación que vas a cubrir.');
     const est = DB.table('estaciones').find(estacionId);
     if (!est || est.activa === false) throw new Error('Estación inválida.');
     if (this.activoDe(usuario.id)) throw new Error('Ya tienes un turno activo.');
     const ahora = new Date();
-    let prog = this.turnoDeHora(ahora);
-    const siguiente = this.turnoDeHora(new Date(ahora.getTime() + 30 * 60000));
-    if (siguiente.id !== prog.id) prog = siguiente;  // entra hasta 30 min antes: cuenta para el turno que empieza
-    const retardo = Math.max(0, Math.round((ahora - prog.inicio) / 60000));
+    const lista = this.horarios(ahora, this.ultimoHorario(usuario.id));
+    const h = horarioId ? lista.find((x) => x.id === horarioId) : lista.find((x) => x.sugerido);
+    if (!h) throw new Error('Selecciona tu horario.');
+    if (!h.disponible) throw new Error('El horario ' + h.nombre + ' aún no empieza (empieza a las ' + Utilities.formatDate(h.inicio, CONFIG_TZ_(), 'HH:mm') + ').');
+    const retardo = Math.max(0, Math.round((ahora - h.inicio) / 60000));
     const t = DB.table('turnos').insert({
-      usuario: usuario.login, usuario_id: usuario.id, turno: prog.id, estacion_id: estacionId,
-      programado_inicio: prog.inicio, inicio_en: ahora, retardo_min: retardo, estatus: 'activo',
+      usuario: usuario.login, usuario_id: usuario.id, turno: h.id, estacion_id: estacionId,
+      programado_inicio: h.inicio, programado_fin: h.fin, horas: h.horas, inicio_en: ahora, retardo_min: retardo, estatus: 'activo',
     });
     DB.table('usuarios').update(usuario.id, { estacion_id: estacionId }); // se sugiere la próxima vez
-    bitacora_('', '', usuario.login, 'inicio_turno', prog.nombre + ' · ' + est.nombre + (retardo > CONFIG.TURNO_TOLERANCIA_RETARDO_MIN ? ' · retardo ' + retardo + ' min' : ''));
+    bitacora_('', '', usuario.login, 'inicio_turno', h.nombre + ' · ' + est.nombre + (retardo > CONFIG.TURNO_TOLERANCIA_RETARDO_MIN ? ' · retardo ' + retardo + ' min' : ''));
     return t;
   },
 
@@ -68,19 +136,26 @@ const TurnoService = {
     const todos = DB.table('turnos').all();
     const activos = todos.filter((t) => t.estatus === 'activo').map((t) => Object.assign({}, t, {
       nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario, alarmas_en_atencion: enAtencion[t.usuario] || 0,
+      turno_nombre: this.nombreHorario(t.turno),
     }));
     const hace24 = Date.now() - 24 * 3600000;
     const entregas = todos.filter((t) => t.estatus === 'entregado' && new Date(t.fin_en).getTime() > hace24)
-      .map((t) => Object.assign({}, t, { nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario }))
+      .map((t) => Object.assign({}, t, { nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario, turno_nombre: this.nombreHorario(t.turno) }))
       .sort((a, b) => new Date(b.fin_en) - new Date(a.fin_en));
     return { actual: this.turnoDeHora(new Date()), activos: activos, entregas: entregas };
   },
 
-  /** Job: cierra turnos olvidados (más de CONFIG.TURNO_CIERRE_AUTOMATICO_H horas abiertos). */
-  cerrarVencidos: function () {
-    const limite = Date.now() - CONFIG.TURNO_CIERRE_AUTOMATICO_H * 3600000;
-    const vencidos = DB.table('turnos').where((t) => t.estatus === 'activo' && new Date(t.inicio_en).getTime() < limite);
-    vencidos.forEach((t) => this.entregar(t.id, 'Cierre automático: el turno superó ' + CONFIG.TURNO_CIERRE_AUTOMATICO_H + ' h sin entregarse.', 'sistema'));
+  /** Job: cierra los turnos olvidados CONFIG.TURNO_CIERRE_DESPUES_FIN_H horas después del fin de su horario. */
+  /** usuarioId (opcional): solo los turnos de esa persona (al iniciar sesión, sin esperar el ciclo automático). */
+  cerrarVencidos: function (usuarioId) {
+    const ahora = Date.now();
+    const margen = CONFIG.TURNO_CIERRE_DESPUES_FIN_H * 3600000;
+    const vencidos = DB.table('turnos').where((t) => {
+      if (t.estatus !== 'activo' || (usuarioId && t.usuario_id !== usuarioId)) return false;
+      if (t.programado_fin) return ahora > new Date(t.programado_fin).getTime() + margen;
+      return ahora > new Date(t.inicio_en).getTime() + CONFIG.TURNO_CIERRE_AUTOMATICO_H * 3600000;   // turnos anteriores
+    });
+    vencidos.forEach((t) => this.entregar(t.id, 'Cierre automático: el turno ' + this.nombreHorario(t.turno) + ' terminó y no se entregó.', 'sistema'));
     return vencidos.length;
   },
 };

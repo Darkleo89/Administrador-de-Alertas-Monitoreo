@@ -5,6 +5,12 @@
  * (y "Read Drivers" para capacitación).
  */
 const SamsaraClient = {
+  MAX_URL: 2000,
+  /** ¿El error es por una URL demasiado larga (nuestro aviso o el de UrlFetchApp)? */
+  esUrlLarga: function (e) {
+    const m = String((e && e.message) || e);
+    return m.indexOf('URL_LARGA') !== -1 || m.indexOf('Longitud de URL') !== -1 || m.toLowerCase().indexOf('url length') !== -1;
+  },
   request: function (path, params) {
     const token = getSetting_('SAMSARA_API_TOKEN', true);
     const qs = [];
@@ -15,6 +21,9 @@ const SamsaraClient = {
       else qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
     });
     const url = CONFIG.SAMSARA.BASE_URL + path + (qs.length ? '?' + qs.join('&') : '');
+    // UrlFetchApp rechaza URLs de más de ~2 KB ("Límite Excedido: Longitud de URL"). Se avisa antes con un error
+    // reconocible para que quien llama divida la consulta.
+    if (url.length > this.MAX_URL) throw new Error('URL_LARGA: la consulta mide ' + url.length + ' caracteres (máx. ' + this.MAX_URL + ').');
     const opts = { method: 'get', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }, muteHttpExceptions: true };
     let resp = UrlFetchApp.fetch(url, opts);
     if (resp.getResponseCode() === 429) { Utilities.sleep(1500); resp = UrlFetchApp.fetch(url, opts); }

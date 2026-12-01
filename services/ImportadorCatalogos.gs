@@ -33,7 +33,7 @@ const ImportadorCatalogos = {
 
     // 2) Tipos de incidencia (no pisa ajustes de SLA hechos por el Admin si ya existen)
     const tiposEx = {};
-    DB.table('tipos_incidencia').all().forEach((t) => { tiposEx[K(t.nombre)] = t; });
+    CatalogoService.tipos(false).forEach((t) => { tiposEx[K(t.nombre)] = t; });   // solo Monitoreo: las conductas de Seguridad Vial no se importan
     upsert('tipos_incidencia', semilla.tipos.map((t) => {
       const ex = tiposEx[K(t.nombre)];
       return {
@@ -43,19 +43,15 @@ const ImportadorCatalogos = {
         sla_primer_estatus_min: ex ? ex.sla_primer_estatus_min : '', sla_escalamiento_min: ex ? ex.sla_escalamiento_min : '',
         actualizado_en: ahora,
       };
-    }), (f) => K(f.nombre), (x) => K(x.nombre), r.tipos);
+    }), (f) => K(f.nombre), (x) => (CatalogoService.esSV_(x) ? 'SV|' : '') + K(x.nombre), r.tipos);
     const idTipo = {};
-    DB.table('tipos_incidencia').all().forEach((t) => { idTipo[K(t.nombre)] = t.id; });
+    CatalogoService.tipos(false).forEach((t) => { idTipo[K(t.nombre)] = t.id; });
 
-    // 3) Listas de distribución (+ respaldo)
+    // 3) Listas de distribución
     const filasListas = semilla.listas.map((l) => ({
       nombre: l.nombre, circuito_id: idCircuito[K(l.circuito)] || '', activa: true, es_respaldo: false,
       tipo_ids: l.tipos.map((t) => idTipo[K(t)]).filter(Boolean).join(';'), correos: l.correos.join(', '), actualizado_en: ahora,
     }));
-    if (semilla.respaldo) {
-      filasListas.push({ nombre: semilla.respaldo.nombre, circuito_id: '', tipo_ids: '', activa: true, es_respaldo: true,
-        correos: semilla.respaldo.correos.join(', '), actualizado_en: ahora });
-    }
     upsert('listas_distribucion', filasListas, (f) => K(f.nombre), (x) => K(x.nombre), r.listas);
 
     // 4) Catálogos simples (clave: tipo + nombre normalizado + circuito; si existe, actualiza estatus y origen)

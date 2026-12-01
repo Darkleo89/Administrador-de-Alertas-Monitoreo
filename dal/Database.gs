@@ -13,6 +13,7 @@
  *   update(id, patch)              -> Object | null
  *   insertMany(objs)               -> Array<Object>
  *   updateMany({ id: patch, ... }) -> número de filas actualizadas (en SQL: transacción con varios UPDATE)
+ *   removeMany(ids)                -> número de filas borradas (solo para datos temporales, como los avisos de webhooks)
  *   updateIf(id, predicate, patch) -> Object | null   (atómico: solo actualiza si predicate(actual) es true;
  *                                                      en SQL: UPDATE ... WHERE id = ? AND <condición>)
  */

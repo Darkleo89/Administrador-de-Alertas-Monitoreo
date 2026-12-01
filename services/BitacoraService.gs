@@ -4,13 +4,15 @@
  */
 const BitacoraService = {
   NOMBRES: {
-    tomar: 'Tomó alarma', descartar: 'Descartó alarma', registrar_manual: 'Registró alarma manual', reasignar: 'Reasignó alarma',
-    nota: 'Nota', enviar_ticket: 'Envió ticket', reenviar_ticket: 'Reenvió ticket', primer_estatus: 'Primer estatus',
-    escalar: 'Escaló ticket', cerrar: 'Cerró ticket', evidencia: 'Subió evidencia', evidencia_eliminada: 'Quitó evidencia',
+    tomar: 'Tomó alarma', samsara_salto: 'Salto de lectura de Samsara', samsara_releer: 'Recuperar alarmas de Samsara', samsara_hueco: 'Revisión de huecos de Samsara', descartar: 'Descartó alarma', registrar_manual: 'Registró alarma manual', reasignar: 'Reasignó alarma',
+    nota: 'Nota', enviar_ticket: 'Generó ticket', reenviar_ticket: 'Reenvió ticket', primer_estatus: 'Primer estatus',
+    seguimiento: 'Seguimiento del ticket', ticket_version: 'Guardó cambios del ticket', ticket_fe_erratas: 'Envió Fe de erratas', ticket_seguimiento: 'Envió Seguimiento',
+    correccion_pedida: 'Pidió corrección', correccion_revisada: 'Revisó corrección',
+    escalar_alarma: 'Escaló alarma', zona_alarma: 'Zona de riesgo de la alarma', escalar: 'Escaló ticket', cerrar: 'Cerró ticket', evidencia: 'Subió evidencia', evidencia_eliminada: 'Quitó evidencia',
     devuelta_por_entrega: 'Alarma devuelta en relevo', inicio_turno: 'Inició turno', entrega_turno: 'Entregó turno',
-    login: 'Inició sesión', logout: 'Cerró sesión', login_bloqueado: 'Usuario bloqueado por intentos',
-    usuario_alta: 'Alta de usuario', usuario_cambio: 'Cambio de usuario', usuario_password: 'Restableció contraseña',
-    area_alta: 'Alta de área', area_cambio: 'Cambio de área', estacion: 'Cambio de estación', parametro: 'Cambio de parámetro',
+    login: 'Inició sesión', logout: 'Cerró sesión', login_bloqueado: 'Usuario bloqueado por intentos', login_intentos: 'Intentos fallidos de acceso',
+    usuario_alta: 'Alta de usuario', usuario_cambio: 'Cambio de usuario', usuario_password: 'Restableció contraseña', perfil: 'Cambio de perfil',
+    area_alta: 'Alta de área', area_cambio: 'Cambio de área', estacion: 'Cambio de estación', parametro: 'Cambio de parámetro', integracion: 'Integraciones (correo y webhooks)',
     catalogo: 'Catálogo', tipo_incidencia: 'Tipo de incidencia', circuito: 'Circuito', lista: 'Lista de distribución',
     etiqueta: 'Etiqueta de Samsara', por_validar: 'Datos nuevos por validar',
   },
@@ -44,7 +46,7 @@ const BitacoraService = {
     return {
       total: filas.length, filas: filas.slice(0, 2000),
       acciones: Object.keys(this.NOMBRES).map((k) => ({ v: k, t: this.NOMBRES[k] })),
-      usuarios: DB.table('usuarios').all().map((x) => ({ v: x.usuario, t: x.nombre + ' (' + x.usuario + ')' })),
+      usuarios: DB.table('usuarios').where((x) => !esSoloContacto_(x)).map((x) => ({ v: x.usuario, t: x.nombre + ' (' + x.usuario + ')' })),
     };
   },
 };

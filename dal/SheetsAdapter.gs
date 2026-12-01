@@ -44,7 +44,9 @@ class SheetsAdapter {
     // Texto que empieza con = + - @ se guarda con apóstrofo para que Sheets no lo ejecute como fórmula
     // (evita "inyección de fórmulas" con lo que escriben los usuarios). getValues() lo devuelve sin apóstrofo.
     const seguro = (v) => (typeof v === 'string' && /^[=+\-@]/.test(v) && isNaN(Number(v)) ? "'" + v : v);
-    const toRow = (obj) => headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : seguro(obj[h])));
+    // Los teléfonos siempre son texto: Sheets los convierte en número y pierde el "+" y los ceros iniciales.
+    const celda = (h, v) => (h === 'telefono' && v !== '' ? "'" + v : seguro(v));
+    const toRow = (obj) => headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : celda(h, obj[h])));
     const withLock = (fn) => {
       const lock = LockService.getScriptLock();
       lock.waitLock(20000);
@@ -84,6 +86,16 @@ class SheetsAdapter {
         let n = 0;
         rows.forEach((r) => { if (patches[r.id]) { Object.assign(r, patches[r.id]); n++; } });
         if (n) sheet.getRange(2, 1, rows.length, width).setValues(rows.map(toRow));
+        return n;
+      }),
+      /** Reescribe las filas que quedan y limpia las que sobran, en una sola operación con candado. */
+      removeMany: (ids) => withLock(() => {
+        const rows = readRows();
+        const quedan = rows.filter((r) => ids.indexOf(r.id) === -1);
+        const n = rows.length - quedan.length;
+        if (!n) return 0;
+        if (quedan.length) sheet.getRange(2, 1, quedan.length, width).setValues(quedan.map(toRow));
+        sheet.getRange(2 + quedan.length, 1, n, width).clearContent();
         return n;
       }),
       updateIf: (id, pred, patch) => withLock(() => {

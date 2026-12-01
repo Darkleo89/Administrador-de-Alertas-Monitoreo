@@ -68,6 +68,13 @@ const Archivos = {
     return { mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
   },
 
+  /** Copias del sistema (versiones, correos y PDF enviados). Son privadas: nunca se comparten por enlace. */
+  guardarTexto: function (texto, nombre) {
+    return this.carpeta_().createFile(Utilities.newBlob(texto, 'application/json', nombre)).getId();
+  },
+  leerTexto: function (id) { return this.blob(id).getDataAsString('UTF-8'); },
+  guardarBlob: function (blob) { return this.carpeta_().createFile(blob).getId(); },
+
   /** Convierte HTML a PDF (Blob). Las imágenes deben ir embebidas como data URI. */
   htmlAPdf: function (html, nombre) {
     return Utilities.newBlob(html, 'text/html', nombre + '.html').getAs('application/pdf').setName(nombre + '.pdf');

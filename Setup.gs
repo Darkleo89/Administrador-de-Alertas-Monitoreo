@@ -68,7 +68,7 @@ function restablecerAdmin() {
     console.log('Se CREÓ el usuario admin.');
   } else {
     clave = AuthService.restablecerPassword(admin.id, { rol: 'Admin', id: '' }).password_temporal;
-    DB.table('usuarios').update(admin.id, { activo: true, rol: 'Admin' });
+    DB.table('usuarios').update(admin.id, { activo: true, rol: 'Admin', perfil_id: '', departamento_id: '' });
   }
   console.log('=====================================================');
   console.log('  Usuario:              admin');
@@ -78,48 +78,199 @@ function restablecerAdmin() {
 }
 
 /**
- * Trigger cada minuto: alarmas de Samsara, escalamiento por SLA y cierre de turnos olvidados.
- * Es invocable desde el navegador (los triggers no pueden usar funciones privadas), por eso
- * no devuelve datos y se limita a una ejecución cada 30 s.
+ * Trigger cada minuto: es el RESPALDO de la búsqueda de alarmas. La búsqueda normal la dispara la consola abierta
+ * (api_buscarAlarmas) cada CONSULTA_CADA_SEG; el trigger solo busca si nadie lo hizo en RESPALDO_CADA_MIN.
  */
 function job_cicloMonitoreo() {
+  cicloConCandado_('respaldo');
+}
+
+/**
+ * Un solo ciclo a la vez y solo cuando toca. El candado vive en las propiedades del script para que los intentos que
+ * no tocan salgan sin leer la hoja (no gastan el tiempo diario de Google). Las frecuencias configuradas se copian a
+ * CICLO_CFG al final de cada ciclo, porque aquí todavía no se ha leído la tabla de parámetros.
+ * origen: 'consola' (cada CONSULTA_CADA_SEG) | 'respaldo' (trigger) | 'manual' (botón: solo respeta el ciclo en curso).
+ * validar: función que se llama solo si el ciclo sí toca (p. ej. revisar la sesión); así las consultas que no tocan son baratas.
+ * Si llegó algún aviso por webhook y todavía no toca leer Samsara, solo se procesan los avisos (mismo candado).
+ * Devuelve { estado: 'hecho' | 'reciente' | 'en_curso', nuevas, siguiente_seg }.
+ */
+function cicloConCandado_(origen, opciones, validar) {
+  const props = PropertiesService.getScriptProperties();
+  let cfg = {};
+  try { cfg = JSON.parse(props.getProperty('CICLO_CFG') || '{}'); } catch (e) { cfg = {}; }
+  const consultaSeg = Number(cfg.consulta_seg) || CONFIG.SAMSARA.CONSULTA_CADA_SEG;
+  const cadaSeg = origen === 'manual' ? 15 : origen === 'respaldo' ? (Number(cfg.respaldo_min) || CONFIG.SAMSARA.RESPALDO_CADA_MIN) * 60 : consultaSeg;
+  // Con el receptor de webhooks activo, la consola pregunta más seguido si llegó algún aviso (no consulta a Samsara)
+  const conReceptor = ServidorIntegraciones.estadoLlaveReceptor().configurada;
+  const pronto = (seg) => (conReceptor ? Math.min(seg, CONFIG.WEBHOOK.REVISION_SEG) : seg);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return { estado: 'en_curso', siguiente_seg: pronto(consultaSeg) };
+  const ahoraMs = Date.now();
+  let soloAvisos = false;
+  try {
+    const enCurso = Number(props.getProperty('CICLO_EN_CURSO') || 0);
+    if (enCurso && ahoraMs - enCurso < 6 * 60000) return { estado: 'en_curso', siguiente_seg: pronto(consultaSeg) };   // máx. 6 min de Apps Script
+    const ultimoMs = Number(props.getProperty('CICLO_ULTIMO') || 0);
+    const faltan = ultimoMs ? cadaSeg * 1000 - (ahoraMs - ultimoMs) : 0;
+    if (faltan > 5000) {
+      soloAvisos = origen !== 'manual' && hayWebhooks_(props);   // el botón "Actualizar todo" nunca se queda solo en los avisos
+      if (!soloAvisos) return { estado: 'reciente', siguiente_seg: pronto(Math.max(10, Math.ceil(faltan / 1000))) };
+    }
+    if (validar) validar();
+    props.setProperty('CICLO_EN_CURSO', String(ahoraMs));
+    if (!soloAvisos) props.setProperty('CICLO_ULTIMO', String(ahoraMs));
+  } finally { lock.releaseLock(); }
+  let nuevas = 0;
+  if (soloAvisos) {
+    try { ConfigService.aplicar(); nuevas = procesarWebhooks_(); } finally { props.deleteProperty('CICLO_EN_CURSO'); }
+    return { estado: 'hecho', nuevas: nuevas, siguiente_seg: pronto(consultaSeg) };
+  }
+  try {
+    nuevas = cicloMonitoreo_(ahoraMs + CONFIG.SAMSARA.TIEMPO_MAX_CICLO_SEG * 1000, Object.assign({ origen: origen }, opciones || {}));
+    props.setProperty('CICLO_CFG', JSON.stringify({ consulta_seg: CONFIG.SAMSARA.CONSULTA_CADA_SEG, respaldo_min: CONFIG.SAMSARA.RESPALDO_CADA_MIN }));
+  } finally { props.deleteProperty('CICLO_EN_CURSO'); }
+  return { estado: 'hecho', nuevas: nuevas, siguiente_seg: pronto(CONFIG.SAMSARA.CONSULTA_CADA_SEG) };
+}
+
+/** Pasa los datos anteriores a Contactos de Alerta (una sola vez). La marca evita que dos ejecuciones lo hagan a la vez. */
+function pasarContactos_(usuario) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw new Error('El sistema está ocupado. Intenta en un minuto.');
+  try {
+    const enCurso = Number(props.getProperty('CONTACTOS_EN_CURSO') || 0);
+    if (enCurso && Date.now() - enCurso < 6 * 60000) throw new Error('Los datos se están pasando. Actualiza la pantalla en un minuto.');   // máx. 6 min de Apps Script
+    props.setProperty('CONTACTOS_EN_CURSO', String(Date.now()));
+  } finally { lock.releaseLock(); }
+  try { return ContactoService.pasar(usuario); } finally { props.deleteProperty('CONTACTOS_EN_CURSO'); }
+}
+
+// ---- Avisos por webhook: señales en las propiedades del script, para saber si hay pendientes sin leer la hoja ----
+function avisarWebhook_() {
+  PropertiesService.getScriptProperties().setProperty('WEBHOOK_PENDIENTE', String(Date.now()));
+}
+function hayWebhooks_(props) {
+  if (props.getProperty('WEBHOOK_PENDIENTE')) return true;
+  const r = Number(props.getProperty('WEBHOOK_REINTENTO') || 0);
+  return r > 0 && Date.now() >= r;
+}
+/** Llamar solo con CICLO_EN_CURSO tomado. Nunca lanza error: un aviso con problemas no debe frenar la lectura normal. */
+function procesarWebhooks_() {
+  const props = PropertiesService.getScriptProperties();
+  // Se borra ANTES de leer la hoja: si llega otro aviso mientras tanto, vuelve a quedar marcado.
+  props.deleteProperty('WEBHOOK_PENDIENTE');
+  try {
+    const r = WebhookService.procesar();
+    if (r.siguiente) props.setProperty('WEBHOOK_REINTENTO', String(r.siguiente)); else props.deleteProperty('WEBHOOK_REINTENTO');
+    return r.nuevas;
+  } catch (e) {
+    console.error('Webhooks: ' + e.message);
+    props.setProperty('WEBHOOK_REINTENTO', String(Date.now() + 60000));
+    return 0;
+  }
+}
+
+/** "Recuperar desde…": lectura completa de un periodo, con el mismo candado que el ciclo (no se enciman). */
+function recuperarSamsara_(desdeIso, usuario) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) throw new Error('Hay una búsqueda de alarmas en curso; intenta en un minuto.');
+  try {
+    const enCurso = Number(props.getProperty('CICLO_EN_CURSO') || 0);
+    if (enCurso && Date.now() - enCurso < 6 * 60000) throw new Error('Hay una búsqueda de alarmas en curso; intenta en un minuto.');
+    props.setProperty('CICLO_EN_CURSO', String(Date.now()));
+  } finally { lock.releaseLock(); }
+  try {
+    ConfigService.aplicar();
+    const ids = String(getSetting_('SAMSARA_ALERT_CONFIG_IDS', false) || '').split(/[,\s]+/).filter(Boolean);
+    return IngestaSamsaraService.releerDesde(desdeIso, usuario, ids);
+  } finally { props.deleteProperty('CICLO_EN_CURSO'); }
+}
+
+/**
+ * El ciclo. Primero lo urgente (alarmas de Samsara); después, cada uno con su propio intervalo configurable:
+ * revisión de SLA, direcciones y cierre de turnos, y catálogos de Samsara. `limiteMs` = hora tope para leer de Samsara
+ * (si va atrasado, sigue en el siguiente ciclo). opciones.forzar = true hace todo sin esperar su intervalo (botón).
+ * Devuelve cuántas alarmas nuevas entraron.
+ */
+function cicloMonitoreo_(limiteMs, opciones) {
+  opciones = opciones || {};
   ConfigService.aplicar();
   try { Migraciones.aplicarPendientes(); } catch (e) { console.error('Migraciones: ' + e.message); }
-  const ultimo = Parametros.get('ciclo_ultimo');
-  if (ultimo && Date.now() - new Date(ultimo).getTime() < 30000) return;
+  try { if (ContactoService.pendiente()) pasarContactos_({ login: 'sistema' }); } catch (e) { console.error('Contactos: ' + e.message); }
   Parametros.set('ciclo_ultimo', new Date().toISOString());
+  // Lo anterior (p. ej. una migración larga) no le quita a Samsara su tiempo de lectura
+  if (limiteMs) limiteMs = Math.max(limiteMs, Date.now() + 20000);
+  const S = CONFIG.SAMSARA;
+  const toca = (clave, min) => { if (opciones.forzar) return true; const u = Parametros.get(clave); return !u || Date.now() - new Date(u).getTime() >= min * 60000 - 5000; };
+  const hayToken = !!getSetting_('SAMSARA_API_TOKEN', false);
+  let nuevas = 0;
 
-  if (getSetting_('SAMSARA_API_TOKEN', false)) {
-    // Estaciones y unidades desde las etiquetas de Samsara (cada CONFIG.SAMSARA.SYNC_ESTACIONES_MIN)
-    const vencido = (clave) => { const u = Parametros.get(clave); return !u || Date.now() - new Date(u).getTime() > CONFIG.SAMSARA.SYNC_ESTACIONES_MIN * 60000; };
-    if (vencido('estaciones_ultima_sync')) {
+  // 0) Avisos por webhook. El respaldo los revisa siempre que el receptor esté activo, por si se perdió la señal.
+  const props = PropertiesService.getScriptProperties();
+  if (hayWebhooks_(props) || (opciones.origen !== 'consola' && ServidorIntegraciones.estadoLlaveReceptor().configurada)) nuevas += procesarWebhooks_();
+
+  // 1) Cada consulta: alarmas de Samsara (alertas configuradas y eventos de cámara)
+  if (hayToken) {
+    try {
+      const ids = String(getSetting_('SAMSARA_ALERT_CONFIG_IDS', false) || '').split(/[,\s]+/).filter(Boolean);
+      const leidas = IngestaSamsaraService.ejecutar(ids, limiteMs) || 0;
+      nuevas += leidas;
+      Parametros.set('samsara_ultima_sync', new Date().toISOString());
+      Parametros.set('samsara_ultimo_error', '');
+      if (leidas) console.log('Alarmas nuevas de Samsara: ' + leidas);
+    } catch (e) {
+      Parametros.set('samsara_ultimo_error', new Date().toISOString() + ' ' + e.message);
+      console.error(e);
+    }
+  }
+
+  // 2) SLA vencidos: escalamiento automático (cada SLA_REVISION_CADA_MIN)
+  if (toca('sla_ultima_revision', S.SLA_REVISION_CADA_MIN)) {
+    try {
+      const alarmas = AlarmaService.revisarSla();
+      if (alarmas) console.log('Alarmas escaladas por SLA: ' + alarmas);
+    } catch (e) { console.error(e); }
+    try {   // solo tickets anteriores que siguen abiertos
+      const escalados = TicketService.revisarSla();
+      if (escalados) console.log('Tickets escalados por SLA: ' + escalados);
+    } catch (e) { console.error(e); }
+    Parametros.set('sla_ultima_revision', new Date().toISOString());
+  }
+
+  // 2.1) Perfiles y conductas de Seguridad Vial: si faltan en la base, se agregan (p. ej. al instalar o si se vació la hoja)
+  if (toca('base_revisada', 5)) {
+    try { const np = PerfilService.asegurar(), nc = CatalogoService.asegurarConductas(); if (np || nc) console.log('Se agregaron ' + np + ' perfiles y ' + nc + ' conductas.'); } catch (e) { console.error(e); }
+    Parametros.set('base_revisada', new Date().toISOString());
+  }
+
+  // 3) Direcciones de los tickets (Samsara -> Google -> OpenStreetMap) y cierre de turnos olvidados (cada MANTENIMIENTO_CADA_MIN)
+  if (toca('mantenimiento_ultimo', S.MANTENIMIENTO_CADA_MIN)) {
+    try { const nd = ReporteService.completarDirecciones(opciones.forzar ? 30 : 0); if (nd) console.log('Direcciones completadas: ' + nd); } catch (e) { console.error(e); }
+    try { const turnos = TurnoService.cerrarVencidos(); if (turnos) console.log('Turnos cerrados automáticamente: ' + turnos); } catch (e) { console.error(e); }
+    try { const viejas = IngestaSamsaraService.cerrarAntiguas(); if (viejas) console.log('Alarmas antiguas sin atender cerradas: ' + viejas); } catch (e) { console.error(e); }
+    try { WebhookService.limpiar(); } catch (e) { console.error(e); }
+    Parametros.set('mantenimiento_ultimo', new Date().toISOString());
+  }
+
+  // 4) Catálogos de Samsara (cada SYNC_ESTACIONES_MIN). Estaciones en un ciclo y el resto en otro para no alargarlo;
+  //    con el botón se hace todo junto.
+  if (hayToken) {
+    const tocaEstaciones = toca('estaciones_ultima_sync', S.SYNC_ESTACIONES_MIN);
+    if (tocaEstaciones) {
       try { CatalogoSamsaraService.sincronizar(); Parametros.set('estaciones_ultimo_error', ''); }
       catch (e) { Parametros.set('estaciones_ultimo_error', new Date().toISOString() + ' ' + e.message); console.error(e); }
-    } else if (vencido('catalogos_ultima_sync')) {
-      // Circuitos (GRUPO GAL), conductores y remolques: en otro ciclo para no alargar este.
+    }
+    if ((opciones.forzar || !tocaEstaciones) && toca('catalogos_ultima_sync', S.SYNC_ESTACIONES_MIN)) {
+      // Circuitos (GRUPO GAL), conductores y remolques
       try {
         const r = SincronizacionCatalogos.ejecutar();
         Parametros.set('catalogos_ultimo_error', r.errores.join(' | '));
         try { AlertasSamsaraService.sincronizar(); } catch (e) { console.error(e); }   // alertas configuradas nuevas
       } catch (e) { Parametros.set('catalogos_ultimo_error', new Date().toISOString() + ' ' + e.message); Parametros.set('catalogos_ultima_sync', new Date().toISOString()); console.error(e); }
     }
-    try {
-      const ids = String(getSetting_('SAMSARA_ALERT_CONFIG_IDS', false) || '').split(/[,\s]+/).filter(Boolean);
-      const n = IngestaSamsaraService.ejecutar(ids);
-      Parametros.set('samsara_ultima_sync', new Date().toISOString());
-      Parametros.set('samsara_ultimo_error', '');
-      if (n) console.log('Alarmas nuevas de Samsara: ' + n);
-    } catch (e) {
-      Parametros.set('samsara_ultimo_error', new Date().toISOString() + ' ' + e.message);
-      console.error(e);
-    }
   }
-  // Dirección según las coordenadas de los tickets (Samsara -> Google -> OpenStreetMap)
-  try { const nd = ReporteService.completarDirecciones(); if (nd) console.log('Direcciones completadas: ' + nd); } catch (e) { console.error(e); }
-  const escalados = TicketService.revisarSla();
-  if (escalados) console.log('Tickets escalados por SLA: ' + escalados);
-  const turnos = TurnoService.cerrarVencidos();
-  if (turnos) console.log('Turnos cerrados automáticamente: ' + turnos);
+  return nuevas;
 }
 
 function job_sincronizarSamsara() {

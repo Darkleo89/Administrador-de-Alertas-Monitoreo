@@ -9,8 +9,10 @@ const EtaService = {
     return 'amarillo';                                             // 0–60 min (regla 45–60 pendiente de confirmar)
   },
 
-  listarEnTransito: function () {
-    return DB.table('viajes').where((v) => v.estatus === 'en_transito').map((v) => {
+  /** Con departamentos, solo las unidades de los circuitos del usuario. */
+  listarEnTransito: function (usuario) {
+    const ve = usuario ? DepartamentoService.filtroUnidades(usuario) : null;
+    return DB.table('viajes').where((v) => v.estatus === 'en_transito' && (!ve || ve(v.unidad_id))).map((v) => {
       const margen = Math.round((new Date(v.fecha_cita) - new Date(v.eta_proyectado)) / 60000);
       return Object.assign({}, v, { margen_min: margen, semaforo: EtaService.semaforo(margen) });
     }).sort((a, b) => a.margen_min - b.margen_min);
