@@ -183,42 +183,48 @@ const ReporteService = {
     const d = new Date(desdeIso).getTime(), h = new Date(hastaIso).getTime();
     if (isNaN(d) || isNaN(h) || h < d) throw new Error('Elige un periodo válido.');
     if (h - d > this.MAX_DIAS_EXPORTAR * 864e5) throw new Error('El periodo máximo por descarga es de ' + this.MAX_DIAS_EXPORTAR + ' días.');
-    const nombres = {};
-    DB.table('usuarios').all().forEach((u) => { nombres[u.usuario] = u.nombre; });
-    const estaciones = {};
-    DB.table('estaciones').all().forEach((e) => { estaciones[e.id] = e.nombre; });
-    const circuitos = {};
-    DB.table('circuitos').all().forEach((c) => { circuitos[c.id] = c.nombre; });
+    const mapas = this.mapasExcel_();
     const tickets = DB.table('tickets').where((t) => {
       const f = new Date(t.creado_en).getTime();
       if (f < d || f > h || bandejaDe_(t) === 'seguridad_vial') return false;
       if (!puedeVer_(usuario, t)) return false;
       return !(estacionId && puede_(usuario, 'supervisar') && String(t.estacion_id) !== String(estacionId));
     }).sort((a, b) => new Date(a.fecha_ocurrencia || a.creado_en) - new Date(b.fecha_ocurrencia || b.creado_en));
-    const filas = tickets.map((t) => {
-      const cuando = new Date(t.fecha_ocurrencia || t.creado_en);
-      const coords = this.tieneCoordenadas_(t);
-      const desc = String(t.descripcion || '').trim();
-      const acc = String(t.acciones || '').trim();
-      const v = {
-        folio: t.folio, fecha: Plantillas.fecha(cuando), semana: Number(t.semana) || semanaIso_(cuando),
-        monitorista: nombres[t.monitorista] || t.monitorista || '', unidad: t.unidad_id || '',
-        remolque: [t.remolque1, t.dolly, t.remolque2].map((x) => String(x || '').trim()).filter(Boolean).join(' • ') || 'N/A',
-        conductor: t.operador || '', ruta: t.ruta || '', operacion: t.operacion || t.cliente || '', supervisor: t.supervisor || '',
-        incidencia: t.categoria || t.tipo_evento || '', lugar: t.lugar || '',
-        coordenadas: coords ? '(' + Number(t.lat) + ', ' + Number(t.lng) + ')' : '',
-        direccion: t.direccion || (coords ? 'Pendiente' : ''),
-        mapa: coords ? 'https://www.google.com/maps?q=' + Number(t.lat) + ',' + Number(t.lng) : '',
-        hora: Plantillas.hora(cuando),
-        descripcion: desc && acc ? desc + (/[.;,]$/.test(desc) ? ' ' : '. ') + acc : desc || acc,
-        circuito: t.circuito || circuitos[t.circuito_id] || '', estacion: estaciones[t.estacion_id] || '',
-        estatus: this.ESTATUS_TEXTO[t.estatus] || t.estatus || '', clasificacion: t.clasificacion || '', zona: t.zona_riesgo || '',
-      };
-      return this.COLUMNAS_EXPORTAR.map((c) => (v[c[0]] === undefined || v[c[0]] === null ? '' : v[c[0]]));
-    });
+    const filas = tickets.map((t) => { const v = this.filaExcel_(t, mapas); return this.COLUMNAS_EXPORTAR.map((c) => (v[c[0]] === undefined || v[c[0]] === null ? '' : v[c[0]])); });
     return {
       columnas: this.COLUMNAS_EXPORTAR.map((c) => ({ clave: c[0], titulo: c[1], tipo: c[2], ancho: c[3] })),
       filas: filas, total: filas.length, desde: desdeIso, hasta: hastaIso, generado_en: new Date(),
+    };
+  },
+
+  /** Nombres de usuarios, estaciones y circuitos para el Excel (se leen una vez). */
+  mapasExcel_: function () {
+    const m = { nombres: {}, estaciones: {}, circuitos: {} };
+    DB.table('usuarios').all().forEach((u) => { m.nombres[u.usuario] = u.nombre; });
+    DB.table('estaciones').all().forEach((e) => { m.estaciones[e.id] = e.nombre; });
+    DB.table('circuitos').all().forEach((c) => { m.circuitos[c.id] = c.nombre; });
+    return m;
+  },
+  /** Un ticket con las columnas del reporte diario. También lo usa AnaliticaService.excel. */
+  filaExcel_: function (t, m) {
+    const nombres = m.nombres, estaciones = m.estaciones, circuitos = m.circuitos;
+    const cuando = new Date(t.fecha_ocurrencia || t.creado_en);
+    const coords = this.tieneCoordenadas_(t);
+    const desc = String(t.descripcion || '').trim();
+    const acc = String(t.acciones || '').trim();
+    return {
+      folio: t.folio, fecha: Plantillas.fecha(cuando), semana: Number(t.semana) || semanaIso_(cuando),
+      monitorista: nombres[t.monitorista] || t.monitorista || '', unidad: t.unidad_id || '',
+      remolque: [t.remolque1, t.dolly, t.remolque2].map((x) => String(x || '').trim()).filter(Boolean).join(' • ') || 'N/A',
+      conductor: t.operador || '', ruta: t.ruta || '', operacion: t.operacion || t.cliente || '', supervisor: t.supervisor || '',
+      incidencia: t.categoria || t.tipo_evento || '', lugar: t.lugar || '',
+      coordenadas: coords ? '(' + Number(t.lat) + ', ' + Number(t.lng) + ')' : '',
+      direccion: t.direccion || (coords ? 'Pendiente' : ''),
+      mapa: coords ? 'https://www.google.com/maps?q=' + Number(t.lat) + ',' + Number(t.lng) : '',
+      hora: Plantillas.hora(cuando),
+      descripcion: desc && acc ? desc + (/[.;,]$/.test(desc) ? ' ' : '. ') + acc : desc || acc,
+      circuito: t.circuito || circuitos[t.circuito_id] || '', estacion: estaciones[t.estacion_id] || '',
+      estatus: this.ESTATUS_TEXTO[t.estatus] || t.estatus || '', clasificacion: t.clasificacion || '', zona: t.zona_riesgo || '',
     };
   },
 
@@ -251,7 +257,7 @@ const ReporteService = {
       if (deSamsara) { cambios[t.id] = { direccion: deSamsara, direccion_fuente: 'samsara', direccion_en: new Date() }; n++; return; }
       try {
         const r = Geocoder.direccion(Number(t.lat), Number(t.lng));
-        cambios[t.id] = { direccion: r.direccion, direccion_fuente: r.fuente, direccion_en: new Date() };
+        cambios[t.id] = { direccion: r.direccion, direccion_fuente: r.fuente, direccion_en: new Date(), municipio: r.municipio || '', estado: r.estado || '', municipio_intentos: r.municipio ? 0 : 1 };
         n++;
       } catch (e) {
         const intentos = (Number(t.direccion_intentos) || 0) + 1;
@@ -260,6 +266,30 @@ const ReporteService = {
       }
     });
     repo.updateMany(cambios);
+    return n;
+  },
+
+  /**
+   * Municipio y estado de los tickets que ya tienen dirección pero no esos datos (la de Samsara no los trae, o son anteriores).
+   * Pocos por ciclo y solo de los últimos 93 días, para no gastar la cuota diaria de Google que también usan las direcciones.
+   */
+  MUNICIPIOS_POR_CICLO: 5, MAX_INTENTOS_MUNICIPIO: 3,
+  completarMunicipios: function (max) {
+    const repo = DB.table('tickets'), desde = Date.now() - 93 * 864e5;
+    const pendientes = repo.where((t) => !String(t.municipio || '').trim() && String(t.direccion || '').trim() && this.tieneCoordenadas_(t) &&
+      (Number(t.municipio_intentos) || 0) < this.MAX_INTENTOS_MUNICIPIO && new Date(t.creado_en).getTime() >= desde)
+      .sort((a, b) => new Date(b.creado_en) - new Date(a.creado_en)).slice(0, max || this.MUNICIPIOS_POR_CICLO);
+    const cambios = {};
+    let n = 0;
+    pendientes.forEach((t) => {
+      const intentos = (Number(t.municipio_intentos) || 0) + 1;
+      try {
+        const r = Geocoder.direccion(Number(t.lat), Number(t.lng));
+        cambios[t.id] = { municipio: r.municipio || '', estado: r.estado || '', municipio_intentos: r.municipio ? intentos : this.MAX_INTENTOS_MUNICIPIO };
+        if (r.municipio) n++;
+      } catch (e) { cambios[t.id] = { municipio_intentos: intentos }; console.warn('Municipio de ' + t.folio + ': ' + e.message); }
+    });
+    if (pendientes.length) repo.updateMany(cambios);
     return n;
   },
 };

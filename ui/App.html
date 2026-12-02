@@ -133,7 +133,7 @@
 
   /** Pestañas que permite su perfil. Mis tickets aparece a quien tiene departamento y circuitos (o etiquetas, en el modelo anterior). */
   function tabsVisibles() {
-    return [['consola', puede('atender')], ['mis', S.mis_tickets], ['reportes', true], ['desempeno', puede('atender', 'desempeno')], ['turnos', puede('turnos')], ['eta', puede('eta')],
+    return [['consola', puede('atender')], ['tablero', puede('tablero')], ['mis', S.mis_tickets], ['reportes', true], ['desempeno', puede('atender', 'desempeno')], ['turnos', puede('turnos')], ['eta', puede('eta')],
       ['inactivas', puede('inactivas')], ['capacitacion', puede('capacitacion')], ['config', puede('usuarios', 'catalogos', 'listas')]].filter((x) => x[1]).map((x) => x[0]);
   }
 
@@ -2014,11 +2014,13 @@
       <div id="prf-nota" class="info small"></div>
       <div class="subtitulo">¿Qué puede hacer?</div>
       ${grupos.map((g) => `<fieldset class="env-fila prf-grupo"><legend>${esc(g)}</legend><div class="checks">` + visibles.filter((x) => x.grupo === g).map((x) => `<label data-k="${x.k}"><input type="checkbox" name="permisos" value="${x.k}" ${p && p.permisos.indexOf(x.k) !== -1 ? 'checked' : ''}> ${esc(x.t)}</label>`).join('') + '</div></fieldset>').join('')}
+      <label id="prf-plantilla-w">Plantilla inicial del tablero<select name="plantilla">${opciones([{ v: '', t: 'Automática (según el departamento o el puesto)' }].concat(PRF.plantillas || []), p ? p.plantilla || '' : '')}</select>
+        <span class="small muted">Es lo que ve cada usuario hasta que personaliza su tablero. Siempre ve solo lo que su perfil permite.</span></label>
       <div id="prf-gestion" class="info small"></div>
       ${p && !p.base ? '<div><button type="button" class="btn sec" id="prf-quitar">Quitar perfil</button></div>' : ''}
       <div id="prf-revisar" role="status"></div>`,
       async (f) => {
-        const datos = { id: id || '', nombre: f.get('nombre'), version: p ? p.version : undefined, alcance: alcance(), areas: bloqueada ? undefined : f.getAll('areas'), confirmar: confirmar,
+        const datos = { id: id || '', nombre: f.get('nombre'), plantilla: f.get('plantilla') || '', version: p ? p.version : undefined, alcance: alcance(), areas: bloqueada ? undefined : f.getAll('areas'), confirmar: confirmar,
           permisos: marcados().concat(ocultos.filter((k) => { const x = PRF.permisos.find((y) => y.k === k); return x.en.indexOf(alcance()) !== -1 && (x.requiere || []).every((q) => marcados().indexOf(q) !== -1); })) };
         if (!p && !$('prf-copia').value) throw new Error('Elige un perfil parecido para empezar.');
         const r = await api('api_perfilGuardar', datos);
@@ -2041,6 +2043,7 @@
     const upd = () => {
       const a = alcance(), ar = a === 'area' ? areas() : [];
       $('prf-areas').hidden = a !== 'area' || bloqueada;
+      if ($('prf-plantilla-w')) $('prf-plantilla-w').hidden = !(caja('tablero') && caja('tablero').checked);
       visibles.forEach((x) => { const c = caja(x.k), si = x.en.indexOf(a) !== -1 && (!x.area || ar.indexOf(x.area) !== -1); c.parentElement.hidden = !si; if (!si) c.checked = false; });
       if (a === 'estacion') { caja('atender').checked = true; caja('notas').checked = true; }
       $('modal-form').querySelectorAll('.prf-grupo').forEach((g) => { g.hidden = !g.querySelector('label:not([hidden])'); });
@@ -2194,6 +2197,429 @@
         <td>${n(m.prom_min_tomar)}</td><td>${n(m.prom_min_revision)}</td><td>${m.tickets_error_envio ? `<span class="ko">${m.tickets_error_envio}</span>` : 0}</td></tr>`).join('') + '</tbody></table>';
   }
 
+  // ================= Gráficas (sin librerías: HTML y SVG con los colores del tema) =================
+  /** Número con su unidad. */
+  /** Minutos legibles: 45 min, 2 h 10 min, 3 d 4 h. */
+  const fmtMin = (v) => { const m = Math.round(Number(v)); if (m < 60) return v + ' min'; if (m < 1440) return Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); return Math.floor(m / 1440) + ' d' + (Math.floor((m % 1440) / 60) ? ' ' + Math.floor((m % 1440) / 60) + ' h' : ''); };
+  const fmtValor = (v, u) => (v === null || v === undefined ? '—' : (u === '%' ? v + ' %' : u === 'min' ? fmtMin(v) : Number(v).toLocaleString('es-MX')));
+  /** Barras horizontales (categorías). Cada barra abre sus casos. al = función que recibe la clave. */
+  function grafBarras(grupos, unidad, al) {
+    if (!grupos.length) return '<div class="muted small g-vacio">Sin casos en el periodo.</div>';
+    const max = Math.max.apply(null, grupos.map((g) => Number(g.valor) || 0)) || 1;
+    return '<div class="gbarras" role="list">' + grupos.map((g, i) => {
+      const pct = Math.max(1, Math.round(((Number(g.valor) || 0) / max) * 100));
+      const titulo = g.etiqueta + ': ' + fmtValor(g.valor, unidad) + (unidad ? ' · ' + cuantos(g.n, 'caso', 'casos') : '');
+      return `<button type="button" role="listitem" class="gbarra" title="${esc(titulo)}" aria-label="${esc(titulo)}" onclick="${al}(${i})">
+        <span class="gb-etq">${esc(g.etiqueta)}</span><span class="gb-pista"><span class="gb-valor${g.clave === '__otros__' ? ' otros' : ''}" style="width:${pct}%"></span></span><span class="gb-num">${esc(fmtValor(g.valor, unidad))}</span></button>`;
+    }).join('') + '</div>';
+  }
+  /** Columnas (horas o días). Las etiquetas se muestran espaciadas para que no se encimen. */
+  function grafColumnas(grupos, unidad, al) {
+    const max = Math.max.apply(null, grupos.map((g) => Number(g.valor) || 0)) || 1, cada = Math.max(1, Math.ceil(grupos.length / 12));
+    return '<div class="gcols" role="list">' + grupos.map((g, i) => {
+      const alto = g.valor ? Math.max(2, Math.round((Number(g.valor) / max) * 100)) : 0;
+      const titulo = g.etiqueta + ': ' + fmtValor(g.valor, unidad);
+      return `<button type="button" role="listitem" class="gcol" title="${esc(titulo)}" aria-label="${esc(titulo)}" onclick="${al}(${i})"><span class="gc-pista"><span class="gc-valor" style="height:${alto}%"></span></span>
+        <span class="gc-etq">${i % cada ? '' : esc(g.etiqueta)}</span></button>`;
+    }).join('') + '</div>';
+  }
+  /** Línea (tendencia). Los puntos tienen un área grande para tocarlos. */
+  function grafLinea(grupos, unidad, al) {
+    const W = 600, H = 190, pi = 44, pd = 30, ps = 14, pb = 30;
+    const vals = grupos.map((g) => (g.valor === null ? null : Number(g.valor)));
+    const max = Math.max.apply(null, vals.filter((v) => v !== null).concat([0])) || 1;
+    const x = (i) => pi + (grupos.length > 1 ? (i * (W - pi - pd)) / (grupos.length - 1) : (W - pi - pd) / 2), y = (v) => ps + (H - ps - pb) * (1 - v / max);
+    let d = '', abierto = false;
+    vals.forEach((v, i) => { if (v === null) { abierto = false; return; } d += (abierto ? ' L' : ' M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); abierto = true; });
+    const cada = Math.max(1, Math.ceil(grupos.length / 8));
+    return `<svg class="glinea" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Tendencia: ' + grupos.map((g) => g.etiqueta + ' ' + fmtValor(g.valor, unidad)).join(', '))}">
+      <line x1="${pi}" y1="${H - pb}" x2="${W - pd}" y2="${H - pb}" class="gl-eje"/><line x1="${pi}" y1="${ps}" x2="${W - pd}" y2="${ps}" class="gl-guia"/>
+      <text x="${pi - 6}" y="${ps + 4}" text-anchor="end" class="gl-txt">${esc(fmtValor(max, unidad))}</text><text x="${pi - 6}" y="${H - pb + 4}" text-anchor="end" class="gl-txt">0</text>
+      <path d="${d.trim()}" class="gl-linea"/>
+      ${grupos.map((g, i) => (vals[i] === null ? '' : `<g class="gl-punto" onclick="${al}(${i})"><title>${esc(g.etiqueta + ': ' + fmtValor(g.valor, unidad))}</title><circle cx="${x(i).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="12" class="gl-toque"/><circle cx="${x(i).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="4" class="gl-marca"/></g>`)).join('')}
+      ${grupos.map((g, i) => (i % cada ? '' : `<text x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="gl-txt">${esc(g.etiqueta)}</text>`)).join('')}</svg>`;
+  }
+  /** Enlace a Google Maps (solo se abre si la persona hace clic). */
+  const enlaceMapa = (p) => (p && p.lat !== null && p.lat !== undefined ? `<a target="_blank" rel="noopener noreferrer" href="${MAPS_URL + encodeURIComponent(p.lat + ',' + p.lng)}">Mapa</a>` : '—');
+  function grafTabla(grupos, unidad, nombreCol, nombreVal, al) {
+    if (!grupos.length) return '<div class="muted small g-vacio">Sin casos en el periodo.</div>';
+    const conMapa = grupos.some((g) => g.mapa), conN = nombreVal !== 'Casos';
+    return `<div class="tbl g-tabla"><table><thead><tr><th>${esc(nombreCol || 'Grupo')}</th><th class="num">${esc(nombreVal || 'Valor')}</th>${conN ? '<th class="num">Casos</th>' : ''}${conMapa ? '<th>Ubicación</th>' : ''}</tr></thead><tbody>` +
+      grupos.map((g, i) => `<tr><td class="wrap"><button type="button" class="enlace-btn" onclick="${al}(${i})">${esc(g.etiqueta)}</button></td><td class="num">${esc(fmtValor(g.valor, unidad))}</td>${conN ? '<td class="num">' + g.n + '</td>' : ''}${conMapa ? '<td>' + enlaceMapa(g.mapa) + '</td>' : ''}</tr>`).join('') + '</tbody></table></div>';
+  }
+  /** forma: barras | linea | tabla. Por tiempo, las barras son columnas. */
+  function grafica(d, forma, al) {
+    if (forma === 'tabla') return grafTabla(d.grupos, d.unidad, d.por, d.medida, al);
+    if (forma === 'linea') return grafLinea(d.grupos, d.unidad, al);
+    return d.tiempo ? grafColumnas(d.grupos, d.unidad, al) : grafBarras(d.grupos, d.unidad, al);
+  }
+
+  // ---- Casos detrás de un número o una barra ----
+  async function verCasos(consulta, clave, titulo) {
+    let r;
+    try { r = await api('api_analisisCasos', consulta, clave === undefined ? '' : clave); } catch (e) { toast(errMsg(e), 'error'); return; }
+    const sino = (v) => (v === null || v === undefined ? '—' : v ? 'Sí' : 'No');
+    abrirModal(titulo || 'Casos', `<div class="info small">${cuantos(r.total, 'caso', 'casos')}${r.total > r.mostrados ? ' · se muestran los ' + r.mostrados + ' más recientes' : ''}. Abre un folio para ver su reporte.</div>
+      ${!r.casos.length ? '<div class="muted">Sin casos.</div>' : '<div class="tbl"><table><thead><tr><th>Fecha</th><th>Folio</th><th>Unidad</th><th>Tipo</th><th>Estación</th><th>Persona</th><th>Resultado</th><th>Escalada</th><th class="num">Min. tomar</th><th class="num">Min. atención</th><th>A tiempo</th><th>Ubicación</th></tr></thead><tbody>' +
+        r.casos.map((c) => `<tr><td>${fecha(c.fecha)}</td><td>${c.ticket_id ? `<button type="button" class="enlace-btn" onclick="verReporte('${esc(c.ticket_id)}')">${esc(c.folio)}</button>` : '—'}</td><td>${esc(c.unidad || '—')}</td>
+          <td class="wrap">${esc(c.tipo || '—')}</td><td>${esc(c.estacion || '—')}</td><td>${esc(c.monitorista || '—')}</td><td>${esc(c.resultado)}</td><td>${c.escalada ? pill('Sí', 'rojo') : 'No'}</td>
+          <td class="num">${c.min_tomar === null ? '—' : c.min_tomar}</td><td class="num">${c.min_atencion === null ? '—' : c.min_atencion}</td><td>${sino(c.atencion_ok)}</td><td>${enlaceMapa(c)}${c.municipio ? '<br><span class="small muted">' + esc(c.municipio) + '</span>' : ''}</td></tr>`).join('') + '</tbody></table></div>'}`, async () => {}, 'Cerrar', true, true);
+  }
+  /** Descarga un Excel desde el navegador (el enlace evita bloqueos). */
+  function ofrecerExcel(nombre, hoja, columnas, filas) {
+    const url = URL.createObjectURL(Excel.libro(hoja, columnas, filas));
+    abrirModal('Excel listo', `<div class="info">${cuantos(filas.length, 'fila', 'filas')}.</div>
+      <a class="btn grande" style="display:block;text-align:center;text-decoration:none" href="${url}" download="${esc(nombre)}">⬇ Descargar ${esc(nombre)}</a>`, async () => {}, 'Cerrar', true);
+  }
+  const hoyISO = (dias) => { const d = new Date(Date.now() - (dias || 0) * 864e5); return d.toLocaleDateString('en-CA'); };
+
+  // ================= Opciones de filtros (se cargan una vez) =================
+  let OPC = null;
+  async function opcionesAnalisis() { if (!OPC) OPC = await api('api_analisisOpciones'); return OPC; }
+  const NOMBRE_PERIODO = { hoy: 'Hoy', turno: 'Turno actual', '7d': 'Últimos 7 días', '30d': 'Últimos 30 días', semana: 'Esta semana', mes: 'Este mes' };
+
+  // ================= Tablero =================
+  let TBD = null;          // { paneles, datos, catalogo, plantilla, max }
+  let TB_EDITA = null;     // copia de los paneles mientras se personaliza
+  let TB_VIVO = 0;
+  const TB_GRUPOS = { mis: 'Tus tickets', vivo: 'En vivo', resultados: 'Resultados', analisis: 'Análisis', propio: 'Mis análisis' };
+  const sinPeriodo = (g) => g === 'vivo' || g === 'mis';
+  const tamSig = { s: 'm', m: 'l', l: 's' }, tamNombre = { s: 'Chico', m: 'Mediano', l: 'Grande' };
+  function infoCatalogo(tipo, area) {
+    const a = (TBD.catalogo || []).find((x) => x.area === area) || (TBD.catalogo || [])[0];
+    return (a && a.paneles.find((p) => p.tipo === tipo)) || { tipo: tipo, titulo: tipo === 'propio' ? 'Mi análisis' : tipo, grupo: tipo === 'propio' ? 'propio' : '', formas: ['barras', 'linea', 'tabla', 'numero'] };
+  }
+  async function cargarTablero() {
+    TBD = await api('api_tablero', false);
+    renderTablero();
+  }
+  function renderTablero() {
+    const ed = !!TB_EDITA, lista = ed ? TB_EDITA : TBD.paneles;
+    $('tb-acciones').innerHTML = ed
+      ? `<button class="btn" onclick="tbAgregar()">+ Agregar panel</button> <button class="btn sec" onclick="tbRestablecer()">Volver a la plantilla</button> <span class="spacer"></span>
+         <button class="btn sec" onclick="tbCancelar()">Cancelar</button> <button class="btn" onclick="tbGuardar(this)">Guardar tablero</button>`
+      : `<span class="muted small" id="tb-hora">Actualizado ${hora(TBD.ahora)}${TBD.plantilla ? ' · Plantilla inicial: personalízala a tu gusto' : ''}</span><span class="spacer"></span>
+         <button class="btn sec" onclick="cargarTablero()">Actualizar</button> <button class="btn" onclick="tbPersonalizar()">Personalizar</button>`;
+    $('tb-ayuda').hidden = !ed;
+    $('tb-ayuda').textContent = 'Agrega hasta ' + TBD.max + ' paneles. Muévelos con las flechas o arrastrándolos, cambia su tamaño o edítalos. Los cambios se guardan al presionar Guardar tablero.';
+    if (!lista.length) { $('tablero-grid').innerHTML = vacio('Tu tablero está vacío', ed ? 'Usa + Agregar panel.' : 'Presiona Personalizar para agregar paneles.', true); return; }
+    $('tablero-grid').innerHTML = lista.map((p, i) => htmlPanel(p, i, ed)).join('');
+    if (ed) activarArrastre();
+  }
+  function htmlPanel(p, i, ed) {
+    const info = infoCatalogo(p.tipo, p.area), d = TBD.datos[p.id], titulo = p.titulo || info.titulo;
+    const areaTxt = (TBD.catalogo || []).length > 1 ? ' · ' + (NOMBRE_BANDEJA[p.area] || '') : '';
+    const sub = (info.grupo === 'vivo' ? 'En vivo' : info.grupo === 'mis' ? 'Ahora' : NOMBRE_PERIODO[p.periodo] || '') + areaTxt + (p.filtros && Object.keys(p.filtros).length ? ' · con filtros' : '');
+    const n = (TB_EDITA || []).length;
+    const botones = !ed ? '' : `<div class="p-edita">
+      <button type="button" class="btn sec" ${i ? '' : 'disabled'} onclick="tbMover(${i}, -1)" aria-label="Mover antes">↑</button><button type="button" class="btn sec" ${i < n - 1 ? '' : 'disabled'} onclick="tbMover(${i}, 1)" aria-label="Mover después">↓</button>
+      <button type="button" class="btn sec" onclick="tbTamano(${i})" title="Cambiar tamaño">${tamNombre[p.tam]}</button><button type="button" class="btn sec" onclick="tbEditar(${i})">Editar</button>
+      <button type="button" class="btn sec" onclick="tbQuitar(${i})" aria-label="Quitar ${esc(titulo)}">Quitar</button></div>`;
+    let cuerpo;
+    if (ed && !d) cuerpo = '<div class="muted small g-vacio">Se calculará al guardar.</div>';
+    else if (!d) cuerpo = '<div class="muted small g-vacio">Sin datos.</div>';
+    else if (d.tipo === 'error') cuerpo = '<div class="ko small">' + esc(d.error) + '</div>';
+    else if (d.tipo === 'numero') {
+      const clic = ed ? '' : d.ir ? `onclick="abrir('${esc(d.ir)}')"` : `onclick="tbCasos(${i})"`;
+      cuerpo = `<button type="button" class="p-num ${d.tono ? 'tono-' + esc(d.tono) : ''}" ${clic} ${ed ? 'disabled' : ''}><span class="v">${esc(fmtValor(d.valor, d.unidad))}</span>
+        ${d.tono === 'mal' ? pill('Revisar', 'rojo') : d.tono === 'bien' ? pill('En meta', 'verde') : ''}<span class="small muted">${esc(d.sub || '')}</span></button>`;
+    } else if (d.tipo === 'tabla') {
+      cuerpo = !d.filas.length ? '<div class="muted small g-vacio">Sin datos en este momento.</div>' : '<div class="tbl g-tabla"><table><thead><tr>' + d.columnas.map((c) => '<th class="' + (typeof d.filas[0][c[0]] === 'number' ? 'num' : '') + '">' + esc(c[0] === 'antigua' ? 'Más antigua' : c[1]) + '</th>').join('') + '</tr></thead><tbody>' +
+        d.filas.map((f) => '<tr>' + d.columnas.map((c) => { const v = f[c[0]]; const txt = c[0] === 'desde' ? (v ? hora(v) : '—') : v === null || v === undefined || v === '' ? '—' : c[0] === 'antigua' ? fmtMin(v) : v;
+          return '<td class="' + (c[0] === 'vencidas' && v ? 'ko' : typeof v === 'number' ? 'num' : '') + '">' + esc(txt) + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>' +
+        (d.ir && !ed ? `<button type="button" class="enlace-btn small" onclick="abrir('${esc(d.ir)}')">Ir a ${d.ir === 'turnos' ? 'Turnos' : 'la consola'}</button>` : '');
+    } else cuerpo = grafica(d, p.forma, 'tbBarra' + i + '_');
+    return `<section class="panel tam-${esc(p.tam)}${ed ? ' editando' : ''}" data-i="${i}" ${ed ? 'draggable="true"' : ''} aria-label="${esc(titulo)}">
+      <div class="p-hdr"><div><h3>${esc(titulo)}</h3><div class="small muted">${esc(sub)}</div></div></div>${botones}<div class="p-cuerpo">${cuerpo}</div></section>`;
+  }
+  function tbAbrirGrupo(i, g) {
+    const p = TBD.paneles[i], d = TBD.datos[p.id];
+    if (!d || !d.grupos[g]) return;
+    verCasos(d.consulta, d.grupos[g].clave, (p.titulo || infoCatalogo(p.tipo, p.area).titulo) + ' · ' + d.grupos[g].etiqueta);
+  }
+  function tbCasos(i) { const p = TBD.paneles[i], d = TBD.datos[p.id]; if (d && d.consulta) verCasos(d.consulta, '', p.titulo || infoCatalogo(p.tipo, p.area).titulo); }
+  // Las gráficas llaman a tbBarra{panel}_(grupo)
+  for (let k = 0; k < 12; k++) window['tbBarra' + k + '_'] = (g) => tbAbrirGrupo(k, g);
+
+  function tbPersonalizar() { TB_EDITA = JSON.parse(JSON.stringify(TBD.paneles)); renderTablero(); }
+  function tbCancelar() { TB_EDITA = null; renderTablero(); }
+  function tbMover(i, d) { const l = TB_EDITA, x = l[i]; l[i] = l[i + d]; l[i + d] = x; renderTablero(); }
+  function tbTamano(i) { TB_EDITA[i].tam = tamSig[TB_EDITA[i].tam] || 'm'; renderTablero(); }
+  function tbQuitar(i) { TB_EDITA.splice(i, 1); renderTablero(); }
+  async function tbGuardar(btn) {
+    btn.disabled = true;
+    try { TBD = await api('api_tableroGuardar', TB_EDITA); TB_EDITA = null; renderTablero(); toast('Tablero guardado', 'ok'); }
+    catch (e) { btn.disabled = false; toast(errMsg(e), 'error'); }
+  }
+  async function tbRestablecer() {
+    if (!confirm('¿Volver a la plantilla inicial? Se quitarán los paneles que agregaste.')) return;
+    try { TBD = await api('api_tableroGuardar', null); TB_EDITA = null; renderTablero(); toast('Tablero restablecido', 'ok'); } catch (e) { toast(errMsg(e), 'error'); }
+  }
+  function activarArrastre() {
+    let desde = null;
+    document.querySelectorAll('#tablero-grid .panel').forEach((el) => {
+      el.addEventListener('dragstart', (ev) => { desde = Number(el.dataset.i); el.classList.add('arrastrando'); ev.dataTransfer.effectAllowed = 'move'; try { ev.dataTransfer.setData('text/plain', String(desde)); } catch (e) {} });
+      el.addEventListener('dragend', () => el.classList.remove('arrastrando'));
+      el.addEventListener('dragover', (ev) => { ev.preventDefault(); el.classList.add('destino'); });
+      el.addEventListener('dragleave', () => el.classList.remove('destino'));
+      el.addEventListener('drop', (ev) => {
+        ev.preventDefault(); el.classList.remove('destino');
+        const a = Number(el.dataset.i);
+        if (desde === null || desde === a) return;
+        const x = TB_EDITA.splice(desde, 1)[0]; TB_EDITA.splice(a, 0, x); desde = null; renderTablero();
+      });
+    });
+  }
+  /** Agregar o editar un panel. i = índice al editar. */
+  async function tbAgregar(i) {
+    let opc;
+    try { opc = await opcionesAnalisis(); } catch (e) { toast(errMsg(e), 'error'); return; }
+    const editando = i !== undefined, p = editando ? TB_EDITA[i] : null;
+    if (!editando && TB_EDITA.length >= TBD.max) { toast('Máximo ' + TBD.max + ' paneles. Quita uno para agregar otro.', 'error'); return; }
+    const areas = TBD.catalogo || [];
+    const lista = (area) => (areas.find((a) => a.area === area) || areas[0]).paneles;
+    const area0 = p ? p.area : areas[0].area;
+    const radios = (area, sel) => Object.keys(TB_GRUPOS).filter((g) => g !== 'propio').map((g) => {
+      const l = lista(area).filter((x) => x.grupo === g);
+      return !l.length ? '' : '<div class="subtitulo">' + TB_GRUPOS[g] + '</div><div class="tb-catalogo">' + l.map((x) => `<label class="tb-opcion"><input type="radio" name="tipo" value="${esc(x.tipo)}" ${x.tipo === sel ? 'checked' : ''}>
+        <span><b>${esc(x.titulo)}</b>${x.descripcion ? '<br><span class="small muted">' + esc(x.descripcion) + '</span>' : ''}</span></label>`).join('') + '</div>';
+    }).join('');
+    const f0 = (p && p.filtros) || {};
+    abrirModal(editando ? 'Editar panel' : 'Agregar panel', `
+      ${areas.length > 1 ? `<label>Área<select name="area" id="tbp-area">${opciones(areas.map((a) => ({ v: a.area, t: a.nombre })), area0)}</select></label>` : ''}
+      ${p && p.tipo === 'propio' ? '<div class="info small">Análisis guardado desde <b>Reportes → Analizar</b>: ' + esc(TB_PROPIO_TXT(p)) + '.</div><input type="hidden" name="tipo" value="propio">' : '<div id="tbp-lista">' + radios(area0, p ? p.tipo : '') + '</div>'}
+      <div class="grid2">
+        <label>Título (opcional)<input name="titulo" maxlength="60" value="${esc(p ? p.titulo : '')}" placeholder="El del catálogo"></label>
+        <label id="tbp-periodo-w">Periodo<select name="periodo">${opciones(Object.keys(NOMBRE_PERIODO).map((k) => ({ v: k, t: NOMBRE_PERIODO[k] })), p && p.periodo ? p.periodo : '7d')}</select></label>
+        <label>Forma<select name="forma" id="tbp-forma"></select></label>
+        <label>Tamaño<select name="tam">${opciones([{ v: 's', t: 'Chico' }, { v: 'm', t: 'Mediano' }, { v: 'l', t: 'Grande' }], p ? p.tam : '')}</select></label>
+      </div>
+      <details class="ayuda" ${Object.keys(f0).length ? 'open' : ''}><summary>Filtros (opcional)</summary><div class="grid2">
+        <label>Estación<select name="f_estacion">${opciones([{ v: '', t: 'Todas' }].concat(opc.estaciones), f0.estacion || '')}</select></label>
+        <label>Circuito<select name="f_circuito">${opciones([{ v: '', t: 'Todos' }].concat(opc.circuitos), f0.circuito || '')}</select></label>
+        <label>Turno<select name="f_turno">${opciones([{ v: '', t: 'Todos' }].concat(opc.turnos), f0.turno || '')}</select></label>
+        <label>Ocurrencia o incidencia<select name="f_clasificacion">${opciones([{ v: '', t: 'Todas' }, { v: 'Ocurrencia', t: 'Solo Ocurrencias' }, { v: 'Incidencia', t: 'Solo incidencias' }], f0.clasificacion || '')}</select></label>
+      </div><div class="small muted">Los paneles en vivo solo usan la estación. Siempre se muestra solo lo que tu perfil permite ver.</div></details>`,
+      async (f) => {
+        const tipo = f.get('tipo');
+        if (!tipo) throw new Error('Elige un panel.');
+        const nuevo = Object.assign({}, p || {}, { id: p ? p.id : 'n' + Date.now().toString(36), tipo: tipo, area: f.get('area') || area0, titulo: String(f.get('titulo') || '').trim(), periodo: f.get('periodo'), forma: f.get('forma'), tam: f.get('tam') || infoCatalogo(tipo, f.get('area') || area0).tam,
+          filtros: Object.assign({}, p && p.tipo === 'propio' ? p.filtros : {}) });
+        ['estacion', 'circuito', 'turno', 'clasificacion'].forEach((k) => { const v = f.get('f_' + k); if (v) nuevo.filtros[k] = v; else delete nuevo.filtros[k]; });
+        if (editando) { TB_EDITA[i] = nuevo; delete TBD.datos[nuevo.id]; } else TB_EDITA.push(nuevo);
+        renderTablero();
+      }, editando ? 'Aplicar' : 'Agregar', false, true);
+    const form = $('modal-form');
+    const upd = () => {
+      const tipo = (form.querySelector('[name=tipo]:checked') || form.querySelector('[name=tipo]') || {}).value;
+      const info = tipo ? infoCatalogo(tipo, (form.area && form.area.value) || area0) : null;
+      const formas = info ? info.formas : ['barras'];
+      $('tbp-forma').innerHTML = opciones(formas.map((k) => ({ v: k, t: { numero: 'Número', barras: 'Barras', linea: 'Línea', tabla: 'Tabla' }[k] })), p && formas.indexOf(p.forma) !== -1 ? p.forma : formas[0]);
+      $('tbp-periodo-w').hidden = !!info && sinPeriodo(info.grupo);
+      if (!editando && info && !form.tam.dataset.tocado) form.tam.value = info.tam || 'm';
+    };
+    form.tam.addEventListener('change', () => { form.tam.dataset.tocado = '1'; });
+    form.addEventListener('change', (ev) => { if (ev.target.name === 'tipo') upd(); });
+    if (form.area) form.area.addEventListener('change', () => { $('tbp-lista').innerHTML = radios(form.area.value, ''); upd(); });
+    upd();
+  }
+  function tbEditar(i) { tbAgregar(i); }
+  const TB_PROPIO_TXT = (p) => (OPC ? ((OPC.medidas.find((m) => m.v === p.medida) || {}).t || p.medida) + ' por ' + ((OPC.por.find((x) => x.v === p.por) || {}).t || p.por).toLowerCase() : p.titulo);
+  /** Paneles en vivo: cada minuto, solo con la pestaña a la vista y sin personalizar. */
+  setInterval(async () => {
+    if (tabActual !== 'tablero' || TB_EDITA || !TBD || !$('modal').hidden || document.visibilityState === 'hidden') return;
+    if (!TBD.paneles.some((p) => sinPeriodo(infoCatalogo(p.tipo, p.area).grupo)) || Date.now() - TB_VIVO < 55000) return;
+    TB_VIVO = Date.now();
+    try { const r = await api('api_tablero', true); Object.assign(TBD.datos, r.datos); TBD.ahora = r.ahora; if (!TB_EDITA && tabActual === 'tablero') renderTablero(); } catch (e) { }
+  }, 15000);
+
+  // ================= Reportes → Analizar =================
+  let AN = null;   // última consulta y resultado
+  function modoReportes(m) {
+    store.set('rep-modo', m);
+    document.querySelectorAll('#rep-modo button').forEach((b) => b.classList.toggle('active', b.dataset.m === m));
+    $('rep-buscar').hidden = m !== 'buscar'; $('rep-analizar').hidden = m !== 'analizar';
+    if (m === 'analizar') prepararAnalisis(); else cargar.reportes();
+  }
+  async function prepararAnalisis() {
+    let opc;
+    try { opc = await opcionesAnalisis(); } catch (e) { toast(errMsg(e), 'error'); return; }
+    if (!$('an-desde').value) { $('an-desde').value = hoyISO(6); $('an-hasta').value = hoyISO(0); }
+    const llenar = (id, lista, todos) => { const el = $(id), v = el.value; el.innerHTML = (todos ? '<option value="">' + todos + '</option>' : '') + opciones(lista, v); };
+    $('an-area-w').hidden = opc.areas.length < 2;
+    llenar('an-area', opc.areas); llenar('an-por', opc.por); llenar('an-estacion', opc.estaciones, 'Todas'); llenar('an-turno', opc.turnos, 'Todos');
+    llenar('an-monitorista', opc.monitoristas, 'Todas'); llenar('an-circuito', opc.circuitos, 'Todos'); llenar('an-resultado', opc.resultados, 'Todos');
+    if (!$('an-por').dataset.listo) { $('an-por').value = 'tipo'; $('an-por').dataset.listo = '1'; }
+    $('an-monitorista').parentElement.hidden = !opc.monitoristas.length; $('an-resultado').parentElement.hidden = !opc.resultados.length;
+    $('an-alcance').textContent = opc.alcance === 'listas' ? 'Se muestran solo los tickets que te corresponden: los de tus listas y circuitos.' : opc.alcance === 'propio' ? 'Se muestran solo tus propios casos.' : '';
+    anArea(); anPor();
+    if (!AN) await analizar();
+  }
+  function anArea() {
+    const area = $('an-area').value || (OPC.areas[0] || {}).v, sv = area === 'seguridad_vial';
+    const m = $('an-medida'), v = m.value;
+    m.innerHTML = opciones(OPC.medidas.filter((x) => !sv || !x.sla), v || 'casos');
+    const t = $('an-tipo'), tv = t.value;
+    t.innerHTML = '<option value="">Todos</option>' + opciones(OPC.tipos[area] || [], tv);
+    $('an-clasificacion-w').hidden = sv;
+  }
+  /** El tamaño de la zona solo aplica al agrupar por zona cercana. */
+  function anPor() { $('an-celda-w').hidden = $('an-por').value !== 'lugar_cercano'; }
+  /** Descarga los puntos de la consulta como KML: se abre en Google My Maps o Google Earth. */
+  async function kmlAnalisis(btn) {
+    let c;
+    try { c = consultaAnalisis(); } catch (e) { toast(errMsg(e), 'error'); return; }
+    btn.disabled = true;
+    try {
+      const r = await api('api_analisisPuntos', c);
+      if (!r.total) { toast('Ningún caso de esa consulta tiene coordenadas.'); btn.disabled = false; return; }
+      const x = (s) => esc(String(s === null || s === undefined ? '' : s));
+      const ns = 'http:' + '/' + '/www.opengis.net/kml/2.2';
+      const kml = '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="' + ns + '"><Document><name>Casos ' + x($('an-desde').value) + ' a ' + x($('an-hasta').value) + '</name>' +
+        r.puntos.map((p) => '<Placemark><name>' + x(p.folio || p.tipo || 'Caso') + '</name><description>' + x([fecha(p.fecha), p.tipo, 'Unidad ' + (p.unidad || '—'), p.resultado, p.direccion, p.municipio].filter(Boolean).join(' · ')) +
+          '</description><Point><coordinates>' + Number(p.lng) + ',' + Number(p.lat) + '</coordinates></Point></Placemark>').join('') + '</Document></kml>';
+      const url = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
+      const nombre = 'puntos_' + $('an-desde').value + '_a_' + $('an-hasta').value + '.kml';
+      abrirModal('Puntos listos', `<div class="info">${cuantos(r.puntos.length, 'punto', 'puntos')}${r.total > r.puntos.length ? ' (los ' + r.puntos.length + ' más recientes de ' + r.total + ')' : ''}.${r.sin_ubicacion ? ' ' + cuantos(r.sin_ubicacion, 'caso no tiene', 'casos no tienen') + ' coordenadas.' : ''}</div>
+        <a class="btn grande" style="display:block;text-align:center;text-decoration:none" href="${url}" download="${esc(nombre)}">⬇ Descargar ${esc(nombre)}</a>
+        <p class="small muted">Ábrelo en <b>Google My Maps</b> (Crear mapa → Importar) o en <b>Google Earth</b>. El archivo queda en tu equipo: compártelo solo con quien deba verlo.</p>`, async () => {}, 'Cerrar', true);
+    } catch (e) { toast(errMsg(e), 'error'); }
+    btn.disabled = false;
+  }
+  function consultaAnalisis() {
+    const v = (id) => $(id).value;
+    const desde = new Date(v('an-desde') + 'T00:00:00'), hasta = new Date(v('an-hasta') + 'T23:59:59');
+    if (isNaN(desde) || isNaN(hasta) || hasta < desde) throw new Error('Elige un periodo válido.');
+    const c = { desde: desde.toISOString(), hasta: hasta.toISOString(), area: v('an-area'), por: v('an-por'), medida: v('an-medida'), limite: 15, celda_km: Number(v('an-celda')) || 2 };
+    [['estacion', 'an-estacion'], ['turno', 'an-turno'], ['monitorista', 'an-monitorista'], ['tipo', 'an-tipo'], ['clasificacion', 'an-clasificacion'], ['circuito', 'an-circuito'], ['resultado', 'an-resultado'],
+      ['escalada', 'an-escalada'], ['solo_ticket', 'an-solo'], ['cliente', 'an-cliente'], ['texto', 'an-texto']].forEach((k) => { const x = String(v(k[1]) || '').trim(); if (x) c[k[0]] = x; });
+    return c;
+  }
+  async function analizar(btn) {
+    let c;
+    try { c = consultaAnalisis(); } catch (e) { toast(errMsg(e), 'error'); return; }
+    if (btn) btn.disabled = true;
+    try { const r = await api('api_analisis', c); AN = { c: r.consulta, r: r }; pintarAnalisis(); }
+    catch (e) { toast(errMsg(e), 'error'); }
+    if (btn) btn.disabled = false;
+  }
+  function pintarAnalisis() {
+    if (!AN) return;
+    const r = AN.r, R = r.resumen, sv = AN.c.area === 'seguridad_vial';
+    const hay = (x) => R[x] !== undefined;
+    const k = [['Casos', R.casos], ['Tickets', hay('tickets') ? R.tickets : null], ['Descartadas', hay('descartadas') ? R.descartadas : null], ['Escaladas', sv || !hay('escaladas') ? null : R.escaladas],
+      ['Tomadas en meta', hay('pct_tomar') ? fmtValor(R.pct_tomar, '%') : null], ['Atención a tiempo', sv || !hay('pct_atencion') ? null : fmtValor(R.pct_atencion, '%')],
+      ['Promedio hasta el ticket', hay('prom_hasta_ticket') ? fmtValor(R.prom_hasta_ticket, 'min') : null]].filter((x) => x[1] !== null);
+    $('an-kpis').innerHTML = k.map((x) => `<div class="kpi"><div class="v">${esc(x[1])}</div><div class="l">${esc(x[0])}</div></div>`).join('');
+    const forma = $('an-forma').value, d = { grupos: r.grupos, unidad: r.medida.u, medida: r.medida.t, por: r.por, tiempo: ['dia', 'semana', 'hora'].indexOf(AN.c.por) !== -1 };
+    $('an-titulo').textContent = r.medida.t + ' por ' + r.por.toLowerCase();
+    $('an-grafica').innerHTML = !R.casos ? vacio('Sin casos', 'Cambia el periodo o los filtros.', true) : grafica(d, forma, 'anGrupo') +
+      (forma === 'tabla' ? '' : '<details class="ayuda" style="margin-top:10px"><summary>Ver como tabla</summary>' + grafTabla(d.grupos, d.unidad, d.por, d.medida, 'anGrupo') + '</details>');
+  }
+  function anGrupo(i) { const g = AN.r.grupos[i]; if (g) verCasos(AN.c, g.clave, AN.r.medida.t + ' · ' + g.etiqueta); }
+  async function excelAnalisis(btn) {
+    let c;
+    try { c = consultaAnalisis(); } catch (e) { toast(errMsg(e), 'error'); return; }
+    btn.disabled = true;
+    try { const r = await api('api_analisisExcel', c); if (!r.total) toast('No hay casos con esos filtros.'); else ofrecerExcel('analisis_' + $('an-desde').value + '_a_' + $('an-hasta').value + '.xlsx', 'Análisis', r.columnas, r.filas); }
+    catch (e) { toast(errMsg(e), 'error'); }
+    btn.disabled = false;
+  }
+  async function analisisAlTablero() {
+    if (!AN) { toast('Primero presiona Analizar.'); return; }
+    const c = AN.c;
+    abrirModal('Agregar al tablero', `<div class="info small">Se guardará <b>${esc(AN.r.medida.t)} por ${esc(AN.r.por.toLowerCase())}</b> con los filtros actuales. En el tablero, el periodo se mueve solo.</div>
+      <label>Título<input name="titulo" maxlength="60" value="${esc((AN.r.medida.t + ' por ' + AN.r.por.toLowerCase()).slice(0, 60))}"></label>
+      <div class="grid2"><label>Periodo<select name="periodo">${opciones(Object.keys(NOMBRE_PERIODO).map((k) => ({ v: k, t: NOMBRE_PERIODO[k] })), '7d')}</select></label>
+        <label>Tamaño<select name="tam">${opciones([{ v: 's', t: 'Chico' }, { v: 'm', t: 'Mediano' }, { v: 'l', t: 'Grande' }], 'm')}</select></label></div>`,
+      async (f) => {
+        const t = await api('api_tablero', true);
+        const filtros = {};
+        ['estacion', 'turno', 'monitorista', 'tipo', 'clasificacion', 'circuito', 'cliente', 'resultado', 'escalada', 'solo_ticket', 'texto'].forEach((k) => { if (c[k]) filtros[k] = c[k]; });
+        const p = { tipo: 'propio', area: c.area, por: c.por, medida: c.medida, forma: $('an-forma').value, titulo: f.get('titulo'), periodo: f.get('periodo'), tam: f.get('tam'), filtros: filtros };
+        TBD = await api('api_tableroGuardar', t.paneles.concat([p]));
+        toast('Se agregó a tu tablero', 'ok');
+      }, 'Agregar');
+  }
+
+  // ================= Turnos: en turno ahora e historial =================
+  let TH = null;
+  function modoTurnos(m) {
+    store.set('turnos-modo', m);
+    document.querySelectorAll('#tur-modo button').forEach((b) => b.classList.toggle('active', b.dataset.m === m));
+    $('tur-ahora').hidden = m !== 'ahora'; $('tur-historial').hidden = m !== 'historial';
+    if (m === 'historial') { if (!$('th-desde').value) { $('th-desde').value = hoyISO(6); $('th-hasta').value = hoyISO(0); } historialTurnos(); } else cargar.turnos();
+  }
+  async function historialTurnos(btn) {
+    const desde = new Date($('th-desde').value + 'T00:00:00'), hasta = new Date($('th-hasta').value + 'T23:59:59');
+    if (isNaN(desde) || isNaN(hasta) || hasta < desde) { toast('Elige un periodo válido.', 'error'); return; }
+    if (btn) btn.disabled = true;
+    try {
+      const est = $('th-estacion'), v = est.value;
+      if (!est.dataset.listo && S.estaciones) { est.innerHTML = '<option value="">Todas</option>' + opciones(S.estaciones.map((e) => ({ v: e.id, t: e.nombre })), v); est.dataset.listo = '1'; }
+      const hor = $('th-turno');
+      if (!hor.dataset.listo) { hor.innerHTML = '<option value="">Todos</option>' + opciones([{ v: 'matutino', t: 'Matutino' }, { v: 'vespertino', t: 'Vespertino' }, { v: 'nocturno', t: 'Nocturno' }, { v: 'diurno12', t: 'Diurno 12 h' }, { v: 'nocturno12', t: 'Nocturno 12 h' }], ''); hor.dataset.listo = '1'; }
+      TH = await api('api_turnosHistorial', { desde: desde.toISOString(), hasta: hasta.toISOString(), estacion: est.value, turno: hor.value, usuario: $('th-usuario').value.trim() });
+      pintarHistorial();
+    } catch (e) { toast(errMsg(e), 'error'); }
+    if (btn) btn.disabled = false;
+  }
+  function pintarHistorial() {
+    const l = TH.turnos;
+    $('th-personas').innerHTML = l.map((t) => t.usuario).filter((x, i, a) => a.indexOf(x) === i).map((u) => `<option value="${esc(u)}"></option>`).join('');
+    $('th-total').textContent = TH.total > l.length ? 'Se muestran ' + l.length + ' de ' + TH.total + '. Acorta el periodo para ver todos.' : cuantos(TH.total, 'turno', 'turnos');
+    $('tbl-historial').innerHTML = !l.length ? vacio('Sin turnos en el periodo', 'Cambia las fechas o los filtros.', true) :
+      '<table><thead><tr><th>Persona</th><th>Estación</th><th>Turno</th><th>Inicio – fin</th><th class="num">Retardo</th><th class="num">Tickets</th><th class="num">Descartadas</th><th class="num">Escaladas</th><th class="num">Devueltas</th><th>Nota de relevo</th><th>Cerró</th><th><span class="solo-lector">Acciones</span></th></tr></thead><tbody>' +
+      l.map((t) => `<tr><td><b>${esc(t.nombre)}</b><br><span class="small muted">${esc(t.usuario)}</span></td><td>${esc(t.estacion)}</td><td>${esc(t.turno)}</td>
+        <td>${fecha(t.inicio_en)} – ${t.activo ? pill('Activo', 'verde') : hora(t.fin_en)}</td><td class="num ${t.retardo_min > 10 ? 'ko' : ''}">${t.retardo_min} min</td>
+        <td class="num">${t.tickets}</td><td class="num">${t.descartadas}</td><td class="num">${t.escaladas}</td><td class="num">${t.alarmas_devueltas}</td><td class="wrap small">${esc(t.nota_entrega || '—')}</td><td>${esc(t.cerrado_por || '—')}</td>
+        <td><button class="btn sec" onclick="detalleTurno('${esc(t.id)}')">Ver casos</button></td></tr>`).join('') + '</tbody></table>';
+  }
+  function excelHistorial() {
+    if (!TH || !TH.turnos.length) { toast('Primero busca los turnos.'); return; }
+    const c = [['Persona', 'texto', 28], ['Usuario', 'texto', 14], ['Estación', 'texto', 22], ['Turno', 'texto', 14], ['Inicio', 'texto', 18], ['Fin', 'texto', 18], ['Retardo (min)', 'numero', 10], ['Tickets', 'numero', 9],
+      ['Descartadas', 'numero', 11], ['Escaladas', 'numero', 10], ['Devueltas', 'numero', 10], ['Nota de relevo', 'texto', 60], ['Cerró', 'texto', 14]].map((x) => ({ titulo: x[0], tipo: x[1], ancho: x[2] }));
+    ofrecerExcel('turnos_' + $('th-desde').value + '_a_' + $('th-hasta').value + '.xlsx', 'Turnos', c, TH.turnos.map((t) => [t.nombre, t.usuario, t.estacion, t.turno, fecha(t.inicio_en), t.activo ? 'Activo' : fecha(t.fin_en),
+      t.retardo_min, t.tickets, t.descartadas, t.escaladas, t.alarmas_devueltas, t.nota_entrega, t.cerrado_por]));
+  }
+  async function detalleTurno(id) {
+    let d;
+    try { d = await api('api_turnoDetalle', id); } catch (e) { toast(errMsg(e), 'error'); return; }
+    abrirModal('Turno de ' + d.usuario + ' · ' + d.turno, `<div class="info small">${fecha(d.inicio_en)} – ${d.fin_en ? fecha(d.fin_en) : 'activo'}${d.nota_entrega ? '<br><b>Nota de relevo:</b> ' + esc(d.nota_entrega) : ''}</div>
+      ${!d.casos.length ? '<div class="muted">Sin casos en este turno.</div>' : '<div class="tbl"><table><thead><tr><th>Hora</th><th>Qué pasó</th><th>Folio</th><th>Unidad</th><th>Tipo</th><th>Resultado</th></tr></thead><tbody>' +
+        d.casos.map((c) => `<tr><td>${fecha(c.fecha)}</td><td>${pill(c.que, { Ticket: 'verde', Descartada: 'gris', Escalada: 'rojo', 'En atención': 'amarillo' }[c.que] || 'gris')}</td>
+          <td>${c.ticket_id ? `<button type="button" class="enlace-btn" onclick="verReporte('${esc(c.ticket_id)}')">${esc(c.folio)}</button>` : '—'}</td><td>${esc(c.unidad || '—')}</td><td class="wrap">${esc(c.tipo || '—')}</td><td class="wrap small">${esc(c.resultado || '—')}</td></tr>`).join('') + '</tbody></table></div>'}`,
+      async () => {}, 'Cerrar', true, true);
+  }
+
+  // ================= Desempeño: gráficas y Excel =================
+  let DES = null;
+  async function graficasDesempeno(desde, hasta, estacion, turno, area) {
+    const zona = $('des-graficas');
+    if (!puede('desempeno')) { zona.innerHTML = ''; return; }
+    const base = { desde: desde.toISOString(), hasta: hasta.toISOString(), estacion: estacion || '', turno: turno || '', area: area || '' };
+    try {
+      const r = await Promise.all([api('api_analisis', Object.assign({ por: hasta - desde > 2 * 864e5 ? 'dia' : 'hora', medida: 'casos' }, base)), api('api_analisis', Object.assign({ por: 'hora', medida: 'casos' }, base))]);
+      DES_G = r;
+      const caja = (x, i, t) => `<section class="panel tam-m"><div class="p-hdr"><div><h3>${esc(t)}</h3><div class="small muted">Haz clic para ver los casos</div></div></div><div class="p-cuerpo">${grafica({ grupos: x.grupos, unidad: '', medida: x.medida.t, por: x.por, tiempo: true }, i === 0 && x.consulta.por === 'dia' ? 'linea' : 'barras', 'desGrupo' + i + '_')}</div></section>`;
+      zona.innerHTML = '<div class="tablero">' + caja(r[0], 0, r[0].consulta.por === 'dia' ? 'Casos por día' : 'Casos por hora (periodo)') + caja(r[1], 1, 'Casos por hora del día') + '</div>';
+    } catch (e) { zona.innerHTML = '<div class="muted small">' + esc(errMsg(e)) + '</div>'; }
+  }
+  let DES_G = null;
+  window.desGrupo0_ = (i) => { const x = DES_G[0]; verCasos(x.consulta, x.grupos[i].clave, 'Casos · ' + x.grupos[i].etiqueta); };
+  window.desGrupo1_ = (i) => { const x = DES_G[1]; verCasos(x.consulta, x.grupos[i].clave, 'Casos · ' + x.grupos[i].etiqueta); };
+  function excelDesempeno() {
+    if (!DES || !DES.monitoristas.length) { toast('No hay datos para descargar.'); return; }
+    const sv = DES.bandeja === 'seguridad_vial';
+    const cols = sv ? [['nombre', 'Analista', 'texto', 28], ['atendidas', 'Revisados', 'numero', 10], ['tickets', 'Reportes', 'numero', 10], ['descartadas', 'Sin reporte', 'numero', 11], ['abiertas', 'Pendientes', 'numero', 10], ['prom_min_tomar', 'Prom. tomar (min)', 'numero', 14], ['prom_min_revision', 'Prom. revisión (min)', 'numero', 14], ['tickets_error_envio', 'Errores de envío', 'numero', 12]]
+      : [['nombre', 'Monitorista', 'texto', 28], ['turnos', 'Turnos', 'numero', 8], ['horas_turno', 'Horas', 'numero', 8], ['retardos', 'Retardos', 'numero', 9], ['atendidas', 'Atendidas', 'numero', 10], ['alarmas_por_hora', 'Alarmas por hora', 'numero', 12],
+        ['prom_min_tomar', 'Prom. tomar (min)', 'numero', 14], ['pct_tomar_en_meta', 'Tomadas en meta (%)', 'numero', 14], ['pct_nota_sla', 'Primera nota a tiempo (%)', 'numero', 16], ['prom_min_atencion', 'Prom. atención (min)', 'numero', 14],
+        ['pct_atencion_sla', 'Atención a tiempo (%)', 'numero', 14], ['prom_min_hasta_ticket', 'Hasta el ticket (min)', 'numero', 14], ['tickets', 'Tickets', 'numero', 9], ['escalados', 'Escaladas', 'numero', 10], ['descartadas', 'Descartadas', 'numero', 11],
+        ['tickets_error_envio', 'Errores de envío', 'numero', 12], ['prom_min_cierre', 'Prom. cierre (min)', 'numero', 14]];
+    ofrecerExcel('desempeno_' + $('d-desde').value + '_a_' + $('d-hasta').value + '.xlsx', 'Desempeño', cols.map((c) => ({ titulo: c[1], tipo: c[2], ancho: c[3] })),
+      DES.monitoristas.map((m) => cols.map((c) => (m[c[0]] === null || m[c[0]] === undefined ? '' : m[c[0]]))));
+  }
+
   // ================= Pestañas =================
   const cargar = {
     async consola() { C = await api('api_consola', puede('supervisar') ? (store.get('estacion') || '') : '', puede('supervisar') ? (store.get('bandeja') || '') : ''); renderConsola(); },
@@ -2211,6 +2637,8 @@
       $('d-bandeja-wrap').hidden = !variasAreas;
       if (variasAreas) $('d-bandeja').innerHTML = opciones(r.bandejas.map((b) => ({ v: b, t: NOMBRE_BANDEJA[b] || b })), r.bandeja);
       $('meta-ticket').textContent = r.meta_ticket_min;
+      DES = r;
+      graficasDesempeno(desde, hasta, r.bandeja === 'seguridad_vial' ? '' : $('d-estacion').value, turno, r.bandeja);
       const T = r.totales;
       $('des-anteriores').hidden = !r.hay_anteriores;
       if (r.bandeja === 'seguridad_vial') { renderDesempenoSV(r); return; }
@@ -2224,31 +2652,42 @@
       const ant = r.hay_anteriores;
       const pctC = (v) => (v === null ? '-' : `<span class="${v >= 90 ? 'ok' : v >= 70 ? '' : 'ko'}">${v}%</span>`);
       $('tbl-desempeno').innerHTML = !r.monitoristas.length ? '<div class="empty">Sin actividad en el periodo</div>' :
-        '<table><thead><tr><th>Monitorista</th><th>Turnos</th><th>Horas</th><th>Retardos</th><th>Atendidas</th><th>Alarmas/h</th><th>Prom. tomar</th><th>Tomadas en meta</th><th>Primera nota a tiempo</th><th>Prom. atención</th><th>Atención a tiempo</th><th>Tickets</th><th>Escaladas</th><th>Descartadas</th><th>Errores envío</th><th>Prom. cierre</th>' +
+        '<table><thead><tr><th>Monitorista</th><th>Turnos</th><th>Horas</th><th>Retardos</th><th>Atendidas</th><th>Alarmas/h</th><th>Prom. tomar</th><th>Tomadas en meta</th><th>Primera nota a tiempo</th><th>Prom. atención</th><th>Atención a tiempo</th><th title="De que llega la alarma a que se genera el ticket">Hasta el ticket</th><th>Tickets</th><th>Escaladas</th><th>Descartadas</th><th>Errores envío</th><th>Prom. cierre</th>' +
         (ant ? '<th>Anteriores: prom. ticket</th><th>Anteriores: ticket en meta</th><th>Anteriores: 1er estatus</th>' : '') + '</tr></thead><tbody>' +
         r.monitoristas.map((m) => `<tr><td><b>${esc(m.nombre)}</b><br><span class="muted small">${esc(m.login)}${m.turno_base ? ' · ' + esc(m.turno_base) : ''}</span></td>
           <td>${m.turnos}</td><td>${m.horas_turno}</td><td>${m.retardos ? `<span class="ko">${m.retardos}</span>` : 0}</td>
           <td>${m.atendidas}</td><td>${n(m.alarmas_por_hora)}</td><td>${semaf(m.prom_min_tomar, r.meta_ticket_min)}</td><td>${pctC(m.pct_tomar_en_meta)}</td>
-          <td>${pctC(m.pct_nota_sla)}</td><td>${n(m.prom_min_atencion)}</td><td>${pctC(m.pct_atencion_sla)}</td><td>${m.tickets}</td>
+          <td>${pctC(m.pct_nota_sla)}</td><td>${n(m.prom_min_atencion)}</td><td>${pctC(m.pct_atencion_sla)}</td><td>${n(m.prom_min_hasta_ticket)}</td><td>${m.tickets}</td>
           <td>${m.escalados}</td><td>${m.descartadas}</td><td>${m.tickets_error_envio ? `<span class="ko">${m.tickets_error_envio}</span>` : 0}</td><td>${n(m.prom_min_cierre)}</td>
           ${ant ? `<td>${semaf(m.prom_min_ticket, r.meta_ticket_min)}</td><td>${pctC(m.pct_ticket_en_meta)}</td><td>${pctC(m.pct_primer_estatus_sla)}</td>` : ''}</tr>`).join('') + '</tbody></table>';
     },
     async turnos() {
+      const modo = store.get('turnos-modo') === 'historial' ? 'historial' : 'ahora';
+      document.querySelectorAll('#tur-modo button').forEach((b) => b.classList.toggle('active', b.dataset.m === modo));
+      $('tur-ahora').hidden = modo !== 'ahora'; $('tur-historial').hidden = modo !== 'historial';
+      if (modo === 'historial') { if (!$('th-desde').value) { $('th-desde').value = hoyISO(6); $('th-hasta').value = hoyISO(0); } await historialTurnos(); return; }
       const r = await api('api_panelTurnos');
       $('turno-actual-titulo').textContent = `En turno ahora · ${r.actual.nombre} (${hora(r.actual.inicio)}–${hora(r.actual.fin)}) · ${r.activos.length} persona(s)`;
       $('tbl-turnos-activos').innerHTML = !r.activos.length ? '<div class="empty">Nadie ha iniciado turno</div>' :
-        '<table><thead><tr><th>Monitorista</th><th>Estación</th><th>Turno</th><th>Inicio</th><th>Retardo</th><th>En atención</th><th></th></tr></thead><tbody>' +
+        '<table><thead><tr><th>Monitorista</th><th>Estación</th><th>Turno</th><th>Inicio</th><th>Retardo</th><th class="num">En atención</th><th class="num">Vencidas o escaladas</th><th class="num">Tickets</th><th class="num">Descartadas</th><th><span class="solo-lector">Acciones</span></th></tr></thead><tbody>' +
         r.activos.map((t) => `<tr><td><b>${esc(t.nombre)}</b> <span class="muted small">${esc(t.usuario)}</span></td><td>${esc(nombreEstacion(t.estacion_id))}</td>
           <td>${esc(t.turno_nombre || t.turno)}</td><td>${hora(t.inicio_en)}</td><td>${Number(t.retardo_min) > 10 ? `<span class="ko">${t.retardo_min} min</span>` : (t.retardo_min || 0) + ' min'}</td>
-          <td>${t.alarmas_en_atencion}</td><td><button class="btn sec" onclick="forzarEntrega('${esc(t.id)}','${esc(t.nombre)}')">Cerrar turno</button></td></tr>`).join('') + '</tbody></table>';
+          <td class="num">${t.alarmas_en_atencion}</td><td class="num ${t.vencidas ? 'ko' : ''}">${t.vencidas}</td><td class="num">${t.tickets}</td><td class="num">${t.descartadas}</td>
+          <td><button class="btn sec" onclick="detalleTurno('${esc(t.id)}')">Ver casos</button> <button class="btn sec" onclick="forzarEntrega('${esc(t.id)}','${esc(t.nombre)}')">Cerrar turno</button></td></tr>`).join('') + '</tbody></table>';
       $('tbl-entregas').innerHTML = !r.entregas.length ? '<div class="empty">Sin entregas</div>' :
         '<table><thead><tr><th>Monitorista</th><th>Estación</th><th>Turno</th><th>Horario</th><th>Devueltas</th><th>Tickets abiertos</th><th>Nota de relevo</th><th>Cerró</th></tr></thead><tbody>' +
         r.entregas.map((t) => `<tr><td>${esc(t.nombre)}</td><td>${esc(nombreEstacion(t.estacion_id))}</td><td>${esc(t.turno_nombre || t.turno)}</td><td>${hora(t.inicio_en)}–${hora(t.fin_en)}</td>
           <td>${t.alarmas_devueltas || 0}</td><td>${t.tickets_abiertos || 0}</td><td class="wrap">${esc(t.nota_entrega)}</td><td>${esc(t.cerrado_por)}</td></tr>`).join('') + '</tbody></table>';
     },
     async usuarios() { U = await api('api_usuarios'); renderUsuarios(); },
+    async tablero() { if (TB_EDITA && TBD) { renderTablero(); return; } await cargarTablero(); },   // al cerrar una ventana mientras se personaliza, no se pierden los cambios
     async mis() { MIS = await api('api_misTickets'); renderMis(); },
     async reportes() {
+      const conAnalisis = puede('tablero'), modo = conAnalisis && store.get('rep-modo') === 'analizar' ? 'analizar' : 'buscar';
+      $('rep-modo').hidden = !conAnalisis;
+      document.querySelectorAll('#rep-modo button').forEach((b) => b.classList.toggle('active', b.dataset.m === modo));
+      $('rep-buscar').hidden = modo !== 'buscar'; $('rep-analizar').hidden = modo !== 'analizar';
+      if (modo === 'analizar') { await prepararAnalisis(); return; }
       const desde = new Date($('r-desde').value + 'T00:00:00'), hasta = new Date($('r-hasta').value + 'T23:59:59');
       if (puede('supervisar')) {
         $('r-estacion-wrap').hidden = false;

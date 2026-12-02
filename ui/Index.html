@@ -75,6 +75,7 @@
 
     <nav id="tabs">
       <button data-tab="consola">Consola de alarmas</button>
+      <button data-tab="tablero">Tablero</button>
       <button data-tab="mis">Mis tickets</button>
       <button data-tab="reportes">Reportes</button>
       <button data-tab="desempeno">Desempeño</button>
@@ -129,6 +130,13 @@
         <p class="muted small">Los tickets generados están en <b>Reportes</b>. Para agregar novedades o corregirlos, usa <b>Más → Corregir o dar seguimiento</b>.</p>
       </section>
 
+      <!-- TABLERO (permiso "desempeno") -->
+      <section id="tablero" class="tab">
+        <div class="toolbar" id="tb-acciones"></div>
+        <p class="muted small" id="tb-ayuda" hidden></p>
+        <div id="tablero-grid" class="tablero" aria-live="polite"></div>
+      </section>
+
       <!-- MIS TICKETS -->
       <section id="mis" class="tab">
         <h2>Mis tickets <span id="mis-n" class="badge" role="status" hidden></span></h2>
@@ -144,6 +152,43 @@
 
       <!-- REPORTES (PDF descargable) -->
       <section id="reportes" class="tab">
+        <div class="subnav" id="rep-modo" hidden><button type="button" data-m="buscar" onclick="modoReportes('buscar')">Buscar tickets</button><button type="button" data-m="analizar" onclick="modoReportes('analizar')">Analizar</button></div>
+        <div id="rep-analizar" hidden>
+          <div class="toolbar">
+            <label>Desde <input type="date" id="an-desde"></label>
+            <label>Hasta <input type="date" id="an-hasta"></label>
+            <label id="an-area-w" hidden>Área <select id="an-area" onchange="anArea()"></select></label>
+            <label>Agrupar por <select id="an-por" onchange="anPor()"></select></label>
+            <label id="an-celda-w" hidden>Tamaño de zona <select id="an-celda"><option value="1">1 km</option><option value="2" selected>2 km</option><option value="5">5 km</option></select></label>
+            <label>Medida <select id="an-medida"></select></label>
+            <label>Forma <select id="an-forma" onchange="pintarAnalisis()"><option value="barras">Barras</option><option value="linea">Línea</option><option value="tabla">Tabla</option></select></label>
+            <button class="btn" onclick="analizar(this)">Analizar</button>
+          </div>
+          <details class="ayuda an-filtros"><summary>Más filtros</summary>
+            <div class="grid3">
+              <label>Estación<select id="an-estacion"></select></label>
+              <label>Turno (por la hora en que llegó)<select id="an-turno"></select></label>
+              <label>Persona<select id="an-monitorista"></select></label>
+              <label>Tipo o conducta<select id="an-tipo"></select></label>
+              <label id="an-clasificacion-w">Ocurrencia o incidencia<select id="an-clasificacion"><option value="">Todas</option><option value="Ocurrencia">Solo Ocurrencias</option><option value="Incidencia">Solo incidencias</option></select></label>
+              <label>Circuito<select id="an-circuito"></select></label>
+              <label>Resultado<select id="an-resultado"></select></label>
+              <label>Escaladas<select id="an-escalada"><option value="">Todas</option><option value="si">Solo escaladas</option><option value="no">Sin escalar</option></select></label>
+              <label>Solo ticket<select id="an-solo"><option value="">Todos</option><option value="si">Solo ticket</option><option value="no">Con correo</option></select></label>
+              <label>Cliente<input id="an-cliente" maxlength="100" autocomplete="off"></label>
+              <label>Folio, unidad, conductor o ruta<input id="an-texto" maxlength="100" autocomplete="off"></label>
+            </div>
+            <p class="small muted">Máximo 93 días. Se cuentan todas las alarmas: con ticket, descartadas, sin atender y abiertas. Haz clic en una barra para ver sus casos. <b>Zona cercana</b> junta los casos cercanos (1, 2 o 5 km); el municipio y el estado salen de las coordenadas de los tickets.</p>
+          </details>
+          <p class="small muted" id="an-alcance"></p>
+          <div id="an-kpis" class="kpis"></div>
+          <section class="panel an-res">
+            <div class="p-hdr"><div><h3 id="an-titulo"></h3></div><div class="ed-acciones" style="margin:0">
+              <button class="btn sec" onclick="excelAnalisis(this)">⬇ Excel</button> <button class="btn sec" onclick="kmlAnalisis(this)">⬇ Puntos (KML)</button> <button class="btn sec" onclick="analisisAlTablero()">Agregar al tablero</button></div></div>
+            <div id="an-grafica" class="p-cuerpo"></div>
+          </section>
+        </div>
+        <div id="rep-buscar">
         <div class="toolbar">
           <label>Desde <input type="date" id="r-desde"></label>
           <label>Hasta <input type="date" id="r-hasta"></label>
@@ -155,6 +200,7 @@
         </div>
         <div id="tbl-reportes" class="tbl" style="margin-top:12px"></div>
         <p class="muted small">El PDF sigue el formato de la "Plantilla de Reporte": datos de la unidad y del conductor, incidencia, captura de Samsara y evidencias fotográficas.</p>
+        </div>
       </section>
 
       <!-- DESEMPEÑO -->
@@ -168,19 +214,39 @@
           <button class="btn" onclick="cargar.desempeno()">Actualizar</button>
         </div>
         <div id="kpis" class="kpis"></div>
+        <div class="toolbar" style="margin-bottom:8px"><span class="spacer"></span><button class="btn sec" onclick="excelDesempeno()">⬇ Excel</button></div>
         <div id="tbl-desempeno" class="tbl"></div>
+        <div id="des-graficas" style="margin-top:14px"></div>
         <p class="muted small">Tiempos en minutos. <b>Tomar:</b> desde que llega la alarma hasta que alguien la toma por primera vez (meta: <span id="meta-ticket"></span> min o menos).
-          <b>Atención:</b> desde que se toma hasta generar el ticket o descartarla. <b>A tiempo:</b> dentro del plazo de la alarma; las pendientes cuentan cuando vence su plazo.
+          <b>Atención:</b> desde que se toma hasta generar el ticket o descartarla. <b>Hasta el ticket:</b> desde que llega la alarma hasta el ticket (el Caso de Negocio pide avisar al área en 5 a 10 min). <b>A tiempo:</b> dentro del plazo de la alarma; las pendientes cuentan cuando vence su plazo.
           La primera nota también se cumple al generar el ticket o descartar. Si cambió de turno o se reasignó, cuenta para quien la terminó. <b>Retardos:</b> inicio de turno con más de 10 min de retraso.</p>
         <p class="muted small" id="des-anteriores" hidden><b>Anteriores:</b> casos tomados antes de este cambio. Se miden con sus reglas: de que llega la alarma al ticket y primer estatus después de enviarlo.</p>
       </section>
 
       <!-- TURNOS (supervisión) -->
       <section id="turnos" class="tab">
-        <h2 id="turno-actual-titulo"></h2>
-        <div id="tbl-turnos-activos" class="tbl"></div>
-        <h2>Entregas de turno (últimas 24 h)</h2>
-        <div id="tbl-entregas" class="tbl"></div>
+        <div class="subnav" id="tur-modo"><button type="button" data-m="ahora" onclick="modoTurnos('ahora')">En turno ahora</button><button type="button" data-m="historial" onclick="modoTurnos('historial')">Historial</button></div>
+        <div id="tur-ahora">
+          <h2 id="turno-actual-titulo"></h2>
+          <div id="tbl-turnos-activos" class="tbl"></div>
+          <h2>Entregas de turno (últimas 24 h)</h2>
+          <div id="tbl-entregas" class="tbl"></div>
+        </div>
+        <div id="tur-historial" hidden>
+          <div class="toolbar">
+            <label>Desde <input type="date" id="th-desde"></label>
+            <label>Hasta <input type="date" id="th-hasta"></label>
+            <label>Estación <select id="th-estacion"></select></label>
+            <label>Horario <select id="th-turno"></select></label>
+            <label>Persona <input id="th-usuario" list="th-personas" placeholder="usuario" autocomplete="off" spellcheck="false"></label><datalist id="th-personas"></datalist>
+            <button class="btn" onclick="historialTurnos(this)">Buscar</button>
+            <span class="spacer"></span>
+            <button class="btn sec" onclick="excelHistorial()">⬇ Excel</button>
+          </div>
+          <p class="muted small" id="th-total"></p>
+          <div id="tbl-historial" class="tbl"></div>
+          <p class="muted small">Tickets, descartes y escalamientos del turno: los que hizo esa persona entre el inicio y el fin. Máximo 93 días.</p>
+        </div>
       </section>
 
       <!-- USUARIOS (supervisión / admin) -->

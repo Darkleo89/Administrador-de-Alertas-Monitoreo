@@ -209,7 +209,7 @@ const TicketVersionService = {
       if (this.norm_(c, t[c.k]) !== this.norm_(c, v)) patch[c.k] = v === '' ? '' : c.fecha ? new Date(v) : c.num ? Number(v) : v;
     });
     this.DERIVADOS_.forEach((k) => { if (String(t[k] === null || t[k] === undefined ? '' : t[k]) !== String(copia.datos[k])) patch[k] = copia.datos[k]; });
-    if (patch.lat !== undefined || patch.lng !== undefined) Object.assign(patch, { direccion: '', direccion_fuente: '', direccion_en: '', direccion_intentos: 0 });
+    if (patch.lat !== undefined || patch.lng !== undefined) Object.assign(patch, { direccion: '', direccion_fuente: '', direccion_en: '', direccion_intentos: 0, municipio: '', estado: '', municipio_intentos: 0 });
 
     const enCopia = {}, cambios = {};
     copia.evidencias.forEach((e, i) => {

@@ -2,6 +2,7 @@
  * Desempeño por monitorista (KPIs del Caso de Negocio + asistencia por turno):
  *  - Tiempo en tomar la alarma (recibida -> primera vez que se tomó). Meta <= CONFIG.SLA.TICKET_META_MIN
  *  - Tiempo de atención (tomada -> ticket o descarte) y % dentro del plazo de la alarma
+ *  - Hasta el ticket (recibida -> ticket generado): la meta de 5 a 10 min del Caso de Negocio para avisar al área
  *  - % con la primera nota a tiempo (también cuenta generar el ticket o descartar)
  * Casos anteriores (alarmas sin atencion_desde): se miden con sus reglas, en columnas aparte (hay_anteriores):
  *  - Tiempo de notificación al área (recibida -> ticket enviado). Meta <= CONFIG.SLA.TICKET_META_MIN
@@ -80,6 +81,7 @@ const DesempenoService = {
         pct_primer_estatus_sla: pct(primerEnSla.length, primerElegibles.length),
         anteriores: lista.length - actuales.length,
         pct_tomar_en_meta: pct(tomarActual.filter((m) => m <= CONFIG.SLA.TICKET_META_MIN).length, tomarActual.length),
+        prom_min_hasta_ticket: prom(tickets.map((t) => { const a = lista.find((x) => x.id === t.alarma_id); return a ? minutosEntre_(a.recibida_en, t.creado_en) : null; }).filter(valido)),
         prom_min_atencion: prom(actuales.map((a) => (fin(a) ? minutosEntre_(a.atencion_desde, fin(a)) : null)).filter(valido)),
         pct_atencion_sla: pct(atencionOk.length, atencion.length),
         pct_nota_sla: pct(notaOk.length, notaElegibles.length),

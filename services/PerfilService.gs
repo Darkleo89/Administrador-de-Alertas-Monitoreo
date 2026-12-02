@@ -26,8 +26,10 @@ const PerfilService = {
     { k: 'inactivas', grupo: 'Otras pantallas', t: 'Ver Unidades detenidas', en: ['estacion', 'area', 'listas'] },
     { k: 'clasificar', grupo: 'Otras pantallas', t: 'Registrar la causa y el responsable de las unidades detenidas', en: ['estacion', 'area', 'listas'], requiere: ['inactivas'], sin_pantalla: true },
     { k: 'capacitacion', grupo: 'Otras pantallas', t: 'Ver Capacitación', en: ['estacion', 'area', 'listas'] },
+    // Qué datos ve sale de su alcance: equipo (con 'desempeno'), sus tickets (departamentos) o sus propios casos (los demás)
+    { k: 'tablero', grupo: 'Otras pantallas', t: 'Ver el tablero y analizar sus tickets', en: ['estacion', 'area', 'listas'] },
     { k: 'turnos', grupo: 'Equipo', t: 'Ver los turnos y cerrarlos', en: ['area'], gestion: true },
-    { k: 'desempeno', grupo: 'Equipo', t: 'Ver el desempeño del equipo', en: ['area'], gestion: true },
+    { k: 'desempeno', grupo: 'Equipo', t: 'Ver el desempeño del equipo, también en el tablero y el análisis', en: ['area'], requiere: ['tablero'], gestion: true },
     { k: 'usuarios', grupo: 'Configuración', t: 'Crear y editar usuarios que no administran', en: ['area'], gestion: true },
     { k: 'supervisores', grupo: 'Configuración', t: 'Crear y editar supervisores de Monitoreo', en: ['area'], requiere: ['usuarios'], area: 'monitoreo', gestion: true },
     { k: 'catalogos', grupo: 'Configuración', t: 'Administrar catálogos, sincronizar estaciones y ver la bitácora', en: ['area'], gestion: true },
@@ -44,7 +46,9 @@ const PerfilService = {
     if (this.cache_) return this.cache_;
     const filas = {}, out = [], usados = {};
     DB.table('departamentos').all().forEach((d) => { if (!filas[d.id]) filas[d.id] = d; });   // si se repite un id, cuenta la primera fila (la que se edita)
-    const guardados = (f, defecto) => (f && f.permisos ? this.partes_(f.permisos).filter((k) => this.permiso_(k)) : defecto);
+    // Quien ve el desempeño del equipo siempre tiene el tablero (los perfiles guardados antes de existir ese permiso no lo tienen)
+    const conRequeridos = (l) => (l.indexOf('desempeno') !== -1 && l.indexOf('tablero') === -1 ? l.concat(['tablero']) : l);
+    const guardados = (f, defecto) => conRequeridos(f && f.permisos ? this.partes_(f.permisos).filter((k) => this.permiso_(k)) : defecto);
     const base = CONFIG.PERFILES_BASE.concat(CONFIG.DEPARTAMENTOS_BASE.map((d) => Object.assign({ alcance: 'listas' }, d)));
     const deBase = {};
     base.forEach((b) => { deBase[b.id] = true; });
@@ -57,7 +61,7 @@ const PerfilService = {
         // Si ya existía un departamento con ese nombre, se distinguen
         id: b.id, nombre: b.alcance !== 'listas' && !(f && f.nombre) && usados[CatalogoService.clave(nombre)] ? nombre + ' (perfil)' : nombre,
         alcance: b.alcance, areas: (b.areas || []).slice(), permisos: permisos.slice(), rol: b.rol, area: b.area || '', base: true, activo: true,
-        oculto: b.id === this.CONSULTA, version: this.version_(f),
+        oculto: b.id === this.CONSULTA, version: this.version_(f), plantilla: (f && f.tablero_plantilla) || '',
         modificado: permisos.slice().sort().join() !== b.permisos.slice().sort().join() && b.id !== this.ADMIN,
       });
     });
@@ -66,7 +70,7 @@ const PerfilService = {
       out.push({
         id: id, nombre: f.nombre, alcance: alcance, areas: alcance === 'area' ? this.partes_(f.areas).filter((a) => CONFIG.BANDEJAS[a]) : alcance === 'estacion' ? ['monitoreo'] : [],
         permisos: guardados(f, []).filter((k) => this.permiso_(k).en.indexOf(alcance) !== -1), rol: alcance === 'listas' ? 'Consulta' : this.ROL, area: '',
-        base: false, activo: f.activo !== false, oculto: false, version: this.version_(f), modificado: true,
+        base: false, activo: f.activo !== false, oculto: false, version: this.version_(f), modificado: true, plantilla: f.tablero_plantilla || '',
       });
     });
     this.cache_ = out;
@@ -157,7 +161,7 @@ const PerfilService = {
 
   // ---------- Pantalla Perfiles (solo Admin) ----------
   publico_: function (p) {
-    return { id: p.id, nombre: p.nombre, alcance: p.alcance, areas: p.areas, permisos: p.permisos, base: p.base, editable: p.id !== this.ADMIN, version: p.version };
+    return { id: p.id, nombre: p.nombre, alcance: p.alcance, areas: p.areas, permisos: p.permisos, base: p.base, editable: p.id !== this.ADMIN, version: p.version, plantilla: p.plantilla || '' };
   },
   /** Perfiles que puede asignar `gestor`. */
   paraUsuarios: function (gestor) {
@@ -171,7 +175,7 @@ const PerfilService = {
     DB.table('usuarios').where((u) => u.activo !== false && !esSoloContacto_(u)).forEach((u) => { const p = this.elegido(u); if (p) n[p.id] = (n[p.id] || 0) + 1; });
     return {
       perfiles: this.activos().map((p) => Object.assign(this.publico_(p), { usuarios: n[p.id] || 0 })),
-      permisos: this.PERMISOS, alcances: this.ALCANCES, areas: CONFIG.BANDEJAS,
+      permisos: this.PERMISOS, alcances: this.ALCANCES, areas: CONFIG.BANDEJAS, plantillas: TableroService.plantillas(),
     };
   },
   /** Valida y completa los permisos: agrega los que otro necesita y rechaza los que no son de ese alcance o área. */
@@ -192,7 +196,7 @@ const PerfilService = {
     return this.PERMISOS.map((p) => p.k).filter((k) => out.indexOf(k) !== -1);
   },
   /**
-   * Crea o cambia un perfil. datos = { id?, nombre, alcance, areas[], permisos[], version, confirmar, quitar? }
+   * Crea o cambia un perfil. datos = { id?, nombre, alcance, areas[], permisos[], plantilla (del tablero; '' = automática), version, confirmar, quitar? }
    * El alcance se elige al crearlo; las áreas de los de base no cambian.
    * Si afecta a usuarios y no viene confirmar, no guarda y devuelve { revisar: { usuarios, gana, pierde } }.
    */
@@ -220,6 +224,8 @@ const PerfilService = {
     }
     const permisos = this.validar_(datos.permisos === undefined ? (p ? p.permisos : []) : datos.permisos, alcance, areas);
 
+    const plantilla = datos.plantilla === undefined ? (p ? p.plantilla || '' : '') : String(datos.plantilla || '');
+    if (plantilla && !TableroService.PLANTILLAS[plantilla]) throw new Error('Elige una plantilla del tablero válida.');
     const texto = (k) => this.permiso_(k).t, area = (a) => 'Ver lo de ' + CONFIG.BANDEJAS[a];
     const gana = permisos.filter((k) => !p || p.permisos.indexOf(k) === -1).map(texto).concat(areas.filter((a) => !p || p.areas.indexOf(a) === -1).map(area));
     const pierde = !p ? [] : p.permisos.filter((k) => permisos.indexOf(k) === -1).map(texto).concat(p.areas.filter((a) => areas.indexOf(a) === -1).map(area));
@@ -227,10 +233,11 @@ const PerfilService = {
     if (afectados.length && datos.confirmar !== true) {
       return { revisar: { usuarios: afectados.map((u) => ({ nombre: u.nombre || u.usuario, despues: (this.de(u) || {}).id !== p.id })), gana: gana, pierde: pierde } };
     }
-    const campos = { nombre: nombre, activo: true, alcance: alcance, areas: areas.join(';'), permisos: permisos.join(';') || '-', actualizado_en: new Date() };
+    const campos = { nombre: nombre, activo: true, alcance: alcance, areas: areas.join(';'), permisos: permisos.join(';') || '-', tablero_plantilla: plantilla, actualizado_en: new Date() };
     let r = p ? repo.update(p.id, campos) : repo.insert(campos);
     if (!r) r = repo.insert(Object.assign({ id: p.id }, campos));
     bitacora_('', '', usuario.login || 'sistema', 'perfil', (p ? 'Perfil ' + p.nombre + (p.nombre !== nombre ? ' → ' + nombre : '') : 'Perfil nuevo: ' + nombre + ' (' + this.ALCANCES[alcance] + ')') +
+      (plantilla !== (p ? p.plantilla || '' : '') ? ' · Plantilla del tablero: ' + (plantilla ? TableroService.PLANTILLAS[plantilla].t : 'automática') : '') +
       (gana.length ? ' · Agrega: ' + gana.join(', ') : '') + (pierde.length ? ' · Quita: ' + pierde.join(', ') : '') + (afectados.length ? ' · Usuarios: ' + afectados.length : ''));
     this.olvidar(); DistribucionService.olvidar();
     return { id: r.id };

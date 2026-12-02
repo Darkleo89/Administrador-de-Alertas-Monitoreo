@@ -9,10 +9,12 @@ const Geocoder = {
   NOMINATIM_URL: 'https://nominatim.openstreetmap.org/reverse',
   ultimaOsm_: 0,
 
+  /** { direccion, municipio, estado }. En México, el municipio es administrative_area_level_2. */
   google: function (lat, lng) {
     const r = Maps.newGeocoder().setLanguage('es').reverseGeocode(lat, lng);
     if (!r || r.status !== 'OK' || !r.results || !r.results.length) throw new Error('Google: ' + ((r && r.status) || 'sin respuesta'));
-    return r.results[0].formatted_address;
+    const comp = (tipo) => { for (let i = 0; i < r.results.length; i++) { const c = (r.results[i].address_components || []).filter((x) => (x.types || []).indexOf(tipo) !== -1)[0]; if (c) return c.long_name; } return ''; };
+    return { direccion: r.results[0].formatted_address, municipio: comp('administrative_area_level_2') || comp('locality'), estado: comp('administrative_area_level_1') };
   },
 
   osm: function (lat, lng) {
@@ -24,17 +26,18 @@ const Geocoder = {
     if (resp.getResponseCode() !== 200) throw new Error('OpenStreetMap ' + resp.getResponseCode());
     const j = JSON.parse(resp.getContentText());
     if (!j || !j.display_name) throw new Error('OpenStreetMap: sin dirección');
-    return j.display_name;
+    const a = j.address || {};
+    return { direccion: j.display_name, municipio: a.municipality || a.county || a.city || a.town || a.village || '', estado: a.state || '' };
   },
 
-  /** { direccion, fuente: 'google' | 'osm' }. Si ninguna responde, lanza los errores de ambas. */
+  /** { direccion, municipio, estado, fuente: 'google' | 'osm' }. Si ninguna responde, lanza los errores de ambas. */
   direccion: function (lat, lng) {
     const errores = [];
     const fuentes = ['google', 'osm'];
     for (let i = 0; i < fuentes.length; i++) {
       try {
         const d = this[fuentes[i]](lat, lng);
-        if (d) return { direccion: String(d), fuente: fuentes[i] };
+        if (d && d.direccion) return { direccion: String(d.direccion), municipio: String(d.municipio || ''), estado: String(d.estado || ''), fuente: fuentes[i] };
       } catch (e) { errores.push(e.message); }
     }
     throw new Error(errores.join(' | '));

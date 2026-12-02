@@ -131,18 +131,76 @@ const TurnoService = {
   panel: function () {
     const usuarios = {};
     DB.table('usuarios').all().forEach((u) => { usuarios[u.id] = u; });
-    const enAtencion = {};
-    DB.table('alarmas').where((a) => a.estatus === 'en_atencion').forEach((a) => { enAtencion[a.asignado_a] = (enAtencion[a.asignado_a] || 0) + 1; });
+    const enAtencion = {}, vencidas = {}, ahora = Date.now();
+    DB.table('alarmas').where((a) => a.estatus === 'en_atencion').forEach((a) => {
+      enAtencion[a.asignado_a] = (enAtencion[a.asignado_a] || 0) + 1;
+      if (TableroService.vencida_(a, ahora)) vencidas[a.asignado_a] = (vencidas[a.asignado_a] || 0) + 1;
+    });
     const todos = DB.table('turnos').all();
+    const resultados = this.resultados_(todos.filter((t) => t.estatus === 'activo'));
     const activos = todos.filter((t) => t.estatus === 'activo').map((t) => Object.assign({}, t, {
-      nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario, alarmas_en_atencion: enAtencion[t.usuario] || 0,
-      turno_nombre: this.nombreHorario(t.turno),
+      nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario, alarmas_en_atencion: enAtencion[t.usuario] || 0, vencidas: vencidas[t.usuario] || 0,
+      turno_nombre: this.nombreHorario(t.turno), tickets: resultados[t.id].tickets, descartadas: resultados[t.id].descartadas,
     }));
     const hace24 = Date.now() - 24 * 3600000;
     const entregas = todos.filter((t) => t.estatus === 'entregado' && new Date(t.fin_en).getTime() > hace24)
       .map((t) => Object.assign({}, t, { nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario, turno_nombre: this.nombreHorario(t.turno) }))
       .sort((a, b) => new Date(b.fin_en) - new Date(a.fin_en));
     return { actual: this.turnoDeHora(new Date()), activos: activos, entregas: entregas };
+  },
+
+  // ---------- Historial (supervisión) ----------
+  /** Lo que hizo cada turno: tickets que generó, alarmas que descartó y que se escalaron mientras las atendía. */
+  resultados_: function (turnos, conCasos) {
+    const out = {};
+    if (!turnos.length) return out;
+    const desde = Math.min.apply(null, turnos.map((t) => new Date(t.inicio_en).getTime()));
+    const tickets = DB.table('tickets').where((t) => new Date(t.creado_en).getTime() >= desde);
+    const alarmas = DB.table('alarmas').where((a) => (a.cerrada_en && new Date(a.cerrada_en).getTime() >= desde) || (a.escalada_en && new Date(a.escalada_en).getTime() >= desde));
+    const dentro = (t, f) => { const x = new Date(f).getTime(); return !!f && x >= new Date(t.inicio_en).getTime() && x <= (t.fin_en ? new Date(t.fin_en).getTime() : Date.now()); };
+    turnos.forEach((t) => {
+      const login = String(t.usuario).toLowerCase(), mio = (x) => String(x || '').toLowerCase() === login;
+      const tk = tickets.filter((x) => mio(x.monitorista) && dentro(t, x.creado_en));
+      const desc = alarmas.filter((a) => mio(a.asignado_a) && a.estatus === 'descartada' && dentro(t, a.cerrada_en));
+      const esc = alarmas.filter((a) => mio(a.asignado_a) && dentro(t, a.escalada_en));
+      out[t.id] = { tickets: tk.length, descartadas: desc.length, escaladas: esc.length };
+      if (conCasos) out[t.id].casos = { tickets: tk, descartadas: desc, escaladas: esc };
+    });
+    return out;
+  },
+  /** filtros = { desde, hasta, estacion, turno (horario), usuario }. Máximo AnaliticaService.MAX_DIAS. */
+  historial: function (filtros) {
+    filtros = filtros || {};
+    const d = new Date(filtros.desde), h = new Date(filtros.hasta);
+    if (isNaN(d.getTime()) || isNaN(h.getTime()) || h < d) throw new Error('Elige un periodo válido.');
+    if (h - d > AnaliticaService.MAX_DIAS * 864e5 + 60000) throw new Error('El periodo máximo es de ' + AnaliticaService.MAX_DIAS + ' días.');
+    const usuarios = {}, estaciones = {};
+    DB.table('usuarios').all().forEach((u) => { usuarios[u.id] = u; });
+    DB.table('estaciones').all().forEach((e) => { estaciones[e.id] = e.nombre; });
+    const u = String(filtros.usuario || '').toLowerCase();
+    const turnos = DB.table('turnos').where((t) => {
+      const f = new Date(t.inicio_en).getTime();
+      return f >= d.getTime() && f <= h.getTime() && (!filtros.estacion || t.estacion_id === filtros.estacion) && (!filtros.turno || t.turno === filtros.turno) && (!u || String(t.usuario).toLowerCase() === u);
+    }).sort((a, b) => new Date(b.inicio_en) - new Date(a.inicio_en));
+    const total = turnos.length, lista = turnos.slice(0, 500), r = this.resultados_(lista);
+    return {
+      total: total,
+      turnos: lista.map((t) => ({ id: t.id, nombre: (usuarios[t.usuario_id] || {}).nombre || t.usuario, usuario: t.usuario, estacion: estaciones[t.estacion_id] || '', turno: this.nombreHorario(t.turno),
+        inicio_en: t.inicio_en, fin_en: t.fin_en || '', activo: t.estatus === 'activo', retardo_min: Number(t.retardo_min) || 0, tickets: r[t.id].tickets, descartadas: r[t.id].descartadas,
+        escaladas: r[t.id].escaladas, alarmas_devueltas: Number(t.alarmas_devueltas) || 0, tickets_abiertos: Number(t.tickets_abiertos) || 0, nota_entrega: t.nota_entrega || '', cerrado_por: t.cerrado_por || '' })),
+    };
+  },
+  /** Casos de un turno: tickets, descartes, escaladas y, si sigue activo, lo que atiende ahora. */
+  detalle: function (turnoId) {
+    const t = DB.table('turnos').find(turnoId);
+    if (!t) throw new Error('Turno no encontrado.');
+    const r = this.resultados_([t], true)[t.id].casos;
+    const fila = (a, tk, que) => ({ que: que, fecha: (tk && tk.creado_en) || a.cerrada_en || a.escalada_en || a.recibida_en, folio: tk ? tk.folio : '', ticket_id: tk ? tk.id : '',
+      unidad: (tk && tk.unidad_id) || (a && a.unidad_id) || '', tipo: (tk && (tk.tipo_evento || tk.categoria)) || (a && (a.categoria || a.tipo_evento)) || '', resultado: a && a.resultado ? a.resultado : '' });
+    const ahora = t.estatus === 'activo' ? DB.table('alarmas').where((a) => a.estatus === 'en_atencion' && String(a.asignado_a).toLowerCase() === String(t.usuario).toLowerCase()) : [];
+    const casos = r.tickets.map((x) => fila(null, x, 'Ticket')).concat(r.descartadas.map((a) => fila(a, null, 'Descartada')), r.escaladas.map((a) => fila(a, null, 'Escalada')),
+      ahora.map((a) => fila(a, null, 'En atención'))).sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+    return { id: t.id, usuario: t.usuario, turno: this.nombreHorario(t.turno), inicio_en: t.inicio_en, fin_en: t.fin_en || '', nota_entrega: t.nota_entrega || '', casos: casos };
   },
 
   /** Job: cierra los turnos olvidados CONFIG.TURNO_CIERRE_DESPUES_FIN_H horas después del fin de su horario. */

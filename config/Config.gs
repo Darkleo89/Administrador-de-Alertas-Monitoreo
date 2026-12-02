@@ -141,14 +141,14 @@ const CONFIG = {
   PERFILES_BASE: [
     { id: 'fe9a0000-0000-4000-8000-000000000002', nombre: 'Monitorista', alcance: 'estacion', areas: ['monitoreo'], rol: 'Monitorista', permisos: ['atender', 'notas', 'eta'] },
     { id: 'fe9a0000-0000-4000-8000-000000000003', nombre: 'Supervisor de Monitoreo', alcance: 'area', areas: ['monitoreo'], rol: 'Supervisor', area: 'monitoreo',
-      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
+      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'tablero', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
     { id: 'fe9a0000-0000-4000-8000-000000000007', nombre: 'Jefe de Monitoreo', alcance: 'area', areas: ['monitoreo'], rol: 'Perfil',
-      permisos: ['atender', 'supervisar', 'correcciones', 'reabrir', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'supervisores', 'catalogos', 'listas'] },
+      permisos: ['atender', 'supervisar', 'correcciones', 'reabrir', 'notas', 'eta', 'inactivas', 'capacitacion', 'tablero', 'turnos', 'desempeno', 'usuarios', 'supervisores', 'catalogos', 'listas'] },
     { id: 'fe9a0000-0000-4000-8000-000000000006', nombre: 'Seguridad Vial', alcance: 'area', areas: ['seguridad_vial'], rol: 'Seguridad Vial', permisos: ['atender', 'notas'] },
     { id: 'fe9a0000-0000-4000-8000-000000000004', nombre: 'Supervisor de Seguridad Vial', alcance: 'area', areas: ['seguridad_vial'], rol: 'Supervisor', area: 'seguridad_vial',
-      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
+      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'tablero', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
     { id: 'fe9a0000-0000-4000-8000-000000000005', nombre: 'Supervisor general', alcance: 'area', areas: ['monitoreo', 'seguridad_vial'], rol: 'Supervisor', area: '',
-      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
+      permisos: ['atender', 'supervisar', 'correcciones', 'notas', 'eta', 'inactivas', 'capacitacion', 'tablero', 'turnos', 'desempeno', 'usuarios', 'catalogos'] },
     { id: 'fe9a0000-0000-4000-8000-000000000001', nombre: 'Admin', alcance: 'area', areas: ['monitoreo', 'seguridad_vial'], rol: 'Admin', permisos: [] },
     { id: 'fe9a0000-0000-4000-8000-000000000008', nombre: 'Consulta', alcance: 'listas', rol: 'Consulta', permisos: [] },   // interno: todavía sin departamento
   ],

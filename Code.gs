@@ -674,6 +674,45 @@ function api_reportePdf(token, ticketId) {
 }
 
 // ---------- API: desempeño ----------
+// ---------- API: tablero y análisis (permiso "tablero"; qué datos ve: AnaliticaService.alcance) ----------
+/** consulta = { desde, hasta, area, por, medida, limite, estacion, turno, monitorista, tipo, clasificacion, circuito, cliente, resultado, escalada, solo_ticket, texto } */
+function api_analisis(token, consulta) {
+  return out_(AnaliticaService.analizar(ctx_(token, 'tablero'), consulta));
+}
+/** Casos de un grupo (clave) o de toda la consulta. */
+function api_analisisCasos(token, consulta, clave) {
+  return out_(AnaliticaService.casos(ctx_(token, 'tablero'), consulta, clave));
+}
+function api_analisisExcel(token, consulta) {
+  return out_(AnaliticaService.excel(ctx_(token, 'tablero'), consulta));
+}
+/** Puntos con coordenadas, para descargarlos como KML. */
+function api_analisisPuntos(token, consulta) {
+  return out_(AnaliticaService.puntos(ctx_(token, 'tablero'), consulta));
+}
+function api_analisisOpciones(token) {
+  return out_(AnaliticaService.opciones(ctx_(token, 'tablero')));
+}
+/** Paneles y sus datos. soloVivo: solo los paneles en vivo (actualización de cada minuto). */
+function api_tablero(token, soloVivo) {
+  return out_(TableroService.tablero(ctx_(token, 'tablero'), soloVivo === true));
+}
+/** paneles = null: vuelve a la plantilla. */
+function api_tableroGuardar(token, paneles) {
+  const u = ctx_(token, 'tablero');
+  TableroService.guardar(u, paneles);
+  return out_(TableroService.tablero(u, false));
+}
+/** filtros = { desde, hasta, estacion, turno, usuario } */
+function api_turnosHistorial(token, filtros) {
+  ctx_(token, 'turnos');
+  return out_(TurnoService.historial(filtros));
+}
+function api_turnoDetalle(token, turnoId) {
+  ctx_(token, 'turnos');
+  return out_(TurnoService.detalle(turnoId));
+}
+
 function api_desempeno(token, desdeIso, hastaIso, estacionId, turno, bandeja) {
   const u = ctx_(token, 'desempeno');
   const mias = bandejasDeUsuario_(u);

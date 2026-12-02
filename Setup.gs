@@ -247,6 +247,7 @@ function cicloMonitoreo_(limiteMs, opciones) {
   // 3) Direcciones de los tickets (Samsara -> Google -> OpenStreetMap) y cierre de turnos olvidados (cada MANTENIMIENTO_CADA_MIN)
   if (toca('mantenimiento_ultimo', S.MANTENIMIENTO_CADA_MIN)) {
     try { const nd = ReporteService.completarDirecciones(opciones.forzar ? 30 : 0); if (nd) console.log('Direcciones completadas: ' + nd); } catch (e) { console.error(e); }
+    try { const nm = ReporteService.completarMunicipios(); if (nm) console.log('Municipios completados: ' + nm); } catch (e) { console.error(e); }
     try { const turnos = TurnoService.cerrarVencidos(); if (turnos) console.log('Turnos cerrados automáticamente: ' + turnos); } catch (e) { console.error(e); }
     try { const viejas = IngestaSamsaraService.cerrarAntiguas(); if (viejas) console.log('Alarmas antiguas sin atender cerradas: ' + viejas); } catch (e) { console.error(e); }
     try { WebhookService.limpiar(); } catch (e) { console.error(e); }

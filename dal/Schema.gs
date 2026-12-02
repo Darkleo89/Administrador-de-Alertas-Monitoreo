@@ -49,7 +49,7 @@ const SCHEMA = {
    * Perfiles y departamentos (PerfilService): cambios de los de base (CONFIG) y los nuevos. alcance: estacion | area | listas
    * (vacío = listas, que son los departamentos). areas y permisos separados por ';'. permisos: '-' = ninguno; vacío = los de base.
    */
-  departamentos: ['id', 'nombre', 'activo', 'alcance', 'areas', 'permisos', 'actualizado_en'],
+  departamentos: ['id', 'nombre', 'activo', 'alcance', 'areas', 'permisos', 'actualizado_en', 'tablero_plantilla'],   // tablero_plantilla: TableroService.PLANTILLAS ('' = automática)
   /** Correos que ya no reciben tickets (bajas), aunque sigan en una lista o hayan recibido el ticket. */
   correos_baja: ['id', 'correo', 'creado_por', 'creado_en'],
   /** Etiquetas de Samsara dentro de "GRUPO GAL". uso: circuito | dolly | remolque | empresa | ignorar */
@@ -70,7 +70,8 @@ const SCHEMA = {
   /** Avisos de Samsara (buzón). version: v1 | v2. estado: pendiente | procesado | ignorado | error. */
   webhook_eventos: ['id', 'origen', 'evento_id', 'version', 'tipo', 'cuerpo', 'estado', 'intentos', 'siguiente_en',
                     'resultado', 'recibido_en', 'procesado_en'],
-  parametros: ['id', 'valor', 'actualizado_en'],   // id = nombre del parámetro (cursores, consecutivos)
+  parametros: ['id', 'valor', 'actualizado_en'],
+  tableros: ['id', 'usuario_id', 'paneles', 'actualizado_en'],   // uno por usuario: paneles en JSON (TableroService)   // id = nombre del parámetro (cursores, consecutivos)
 
   alarmas: ['id', 'origen', 'externo_id', 'unidad_id', 'samsara_asset_id', 'estacion_id', 'operador',
             'categoria', 'tipo_evento', 'severidad', 'lat', 'lng', 'direccion', 'url_origen',
@@ -94,6 +95,8 @@ const SCHEMA = {
             'bandeja', 'url_video',
             // Dirección según las coordenadas: fuente samsara | google | osm | sin_direccion (se rindió tras varios intentos)
             'direccion', 'direccion_fuente', 'direccion_en', 'direccion_intentos',
+            // Municipio y estado según las coordenadas (para analizar por ubicación). Se completan poco a poco
+            'municipio', 'estado', 'municipio_intentos',
             // Versiones: vigente, última enviada, si hay cambios sin enviar ('' | cambios; antes: seguimiento | fe_erratas) y textos corregidos (JSON { seguimiento: texto })
             // atencion_desde: cuándo se tomó la alarma; vacío = flujo anterior (el ticket se cerraba a mano). pendiente_en: desde cuándo hay cambios sin enviar
             'atencion_desde', 'pendiente_en',
